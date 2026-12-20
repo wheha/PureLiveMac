@@ -38,6 +38,7 @@ final class PlaybackSmokeTests: XCTestCase {
                 XCTAssertTrue(playback.status.contains("VideoToolbox"), "\(site.platform.title) 解码状态是 \(playback.status)")
                 XCTAssertFalse(playback.status.contains("软件解码"), "\(site.platform.title) 落到了软件解码")
                 XCTAssertTrue(playback.audioReady, "\(site.platform.title) 音频没有进入可播放状态")
+                XCTAssertGreaterThan(playback.sampleRate, 0, "\(site.platform.title) 没有解析到音频采样率")
                 return
             } catch {
                 lastError = error
@@ -47,7 +48,7 @@ final class PlaybackSmokeTests: XCTestCase {
         throw XCTSkip("\(site.platform.title) 推荐列表里暂时没有可播房间")
     }
 
-    private func playFLV(_ line: PlayLine) async throws -> (status: String, audioReady: Bool) {
+    private func playFLV(_ line: PlayLine) async throws -> (status: String, audioReady: Bool, sampleRate: Int) {
         let player = FLVHardwarePlayer()
         let url = try XCTUnwrap(URL(string: line.url))
         let status = StatusBox()
@@ -70,12 +71,12 @@ final class PlaybackSmokeTests: XCTestCase {
                 videoStatus = text
             }
             if let videoStatus, player.audioReady {
-                return (videoStatus, true)
+                return (videoStatus, true, player.audioSampleRate)
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         if let videoStatus {
-            return (videoStatus, player.audioReady)
+            return (videoStatus, player.audioReady, player.audioSampleRate)
         }
         throw SiteError.message("等待硬解画面超时，当前状态 \(player.codecName)")
     }
