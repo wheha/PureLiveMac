@@ -347,21 +347,21 @@ struct RootView: View {
         }
 
         openRoom(picks[0])
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
         ScreenshotDemo.capture(named: "02-watch-first-room.png")
 
         selectedRoomID = nil
         try? await Task.sleep(nanoseconds: 800_000_000)
         openRoom(picks[1])
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
         ScreenshotDemo.capture(named: "03-two-room-tabs.png")
 
         selectRoom(picks[0])
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
         ScreenshotDemo.capture(named: "04-switch-tab.png")
 
         closeRoom(picks[0])
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
         ScreenshotDemo.capture(named: "05-after-close.png")
 
         try? await Task.sleep(nanoseconds: 500_000_000)

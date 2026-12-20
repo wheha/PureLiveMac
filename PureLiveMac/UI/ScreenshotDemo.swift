@@ -6,26 +6,18 @@ enum ScreenshotDemo {
         ProcessInfo.processInfo.environment["PURELIVE_SCREENSHOT_DEMO"] == "1"
     }
 
-    static var outputDirectory: URL {
-        if let raw = ProcessInfo.processInfo.environment["PURELIVE_SCREENSHOT_DIR"], !raw.isEmpty {
-            return URL(fileURLWithPath: raw, isDirectory: true)
-        }
-        return FileManager.default.temporaryDirectory.appendingPathComponent("chrome-ui-real", isDirectory: true)
-    }
-
     @MainActor
     static func capture(named name: String) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
         window.displayIfNeeded()
-        let view = window.contentView?.superview ?? window.contentView
-        guard let view else { return }
-        let bounds = view.bounds
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
-        view.cacheDisplay(in: bounds, to: rep)
-        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
         for directory in destinations() {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? data.write(to: directory.appendingPathComponent(name))
+            let url = directory.appendingPathComponent(name)
+            if captureWithScreenCapture(window: window, to: url) { continue }
+            captureWithViewCache(window: window, to: url)
         }
     }
 
@@ -35,5 +27,34 @@ enum ScreenshotDemo {
             urls.append(URL(fileURLWithPath: raw, isDirectory: true))
         }
         return urls
+    }
+
+    private static func captureWithScreenCapture(window: NSWindow, to url: URL) -> Bool {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        task.arguments = ["-x", "-l", String(window.windowNumber), url.path]
+        do {
+            try task.run()
+            task.waitUntilExit()
+        } catch {
+            return false
+        }
+        guard task.terminationStatus == 0,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber,
+              size.intValue > 20_000 else {
+            return false
+        }
+        return true
+    }
+
+    private static func captureWithViewCache(window: NSWindow, to url: URL) {
+        let view = window.contentView?.superview ?? window.contentView
+        guard let view else { return }
+        let bounds = view.bounds
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        view.cacheDisplay(in: bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: url)
     }
 }

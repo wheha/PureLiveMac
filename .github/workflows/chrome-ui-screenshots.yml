@@ -25,7 +25,7 @@ jobs:
           export PURELIVE_SCREENSHOT_DIR="$OUT"
           "$APP/Contents/MacOS/PureLiveMac" > app.log 2>&1 &
           PID=$!
-          for i in $(seq 1 90); do
+          for i in $(seq 1 120); do
             if ! kill -0 "$PID" 2>/dev/null; then
               break
             fi
