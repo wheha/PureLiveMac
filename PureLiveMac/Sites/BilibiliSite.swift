@@ -131,17 +131,53 @@ final class BilibiliSite: LiveSite {
             }
         }
         var accepted = Set<Int>()
+        var currents: [Int] = []
         for candidate in codecPayloads(payload) {
             for raw in JSONBox.array(candidate.codec["accept_qn"]) {
                 if let qn = JSONBox.int(raw), qn > 0 { accepted.insert(qn) }
             }
             if let current = JSONBox.int(candidate.codec["current_qn"]), current > 0 {
                 accepted.insert(current)
+                currents.append(current)
             }
         }
-        return accepted.sorted(by: >).map { qn in
-            LiveQuality(id: "\(qn)", name: descriptions[qn] ?? bilibiliQualityName(qn), sort: qn, requestValue: "\(qn)")
+        // Unlogged rooms still advertise 原画 in accept_qn, but current_qn stays
+        // at 超清. Keep only the tiers this session actually received.
+        let granted = QualityPolicy.bilibiliGrantedQn(accept: Array(accepted), current: currents)
+        if let highest = accepted.max(), highest > granted {
+            let probed = try await playInfo(roomId: room.roomId, qn: "\(highest)")
+            var probedCurrent: [Int] = []
+            for candidate in codecPayloads(probed) {
+                if let current = JSONBox.int(candidate.codec["current_qn"]), current > 0 {
+                    probedCurrent.append(current)
+                    accepted.insert(current)
+                }
+                for raw in JSONBox.array(candidate.codec["accept_qn"]) {
+                    if let qn = JSONBox.int(raw), qn > 0 { accepted.insert(qn) }
+                }
+            }
+            let probedGranted = QualityPolicy.bilibiliGrantedQn(accept: Array(accepted), current: probedCurrent)
+            return QualityPolicy.bilibiliQualities(
+                accept: Array(accepted),
+                grantedQn: max(granted, probedGranted),
+                descriptions: descriptions,
+                name: bilibiliQualityName
+            )
         }
+        return QualityPolicy.bilibiliQualities(
+            accept: Array(accepted),
+            grantedQn: granted,
+            descriptions: descriptions,
+            name: bilibiliQualityName
+        )
+    }
+
+    func resetSession() {
+        buvid3 = ""
+        buvid4 = ""
+        imgKey = ""
+        subKey = ""
+        wbiUpdatedAt = nil
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
@@ -245,10 +281,12 @@ final class BilibiliSite: LiveSite {
             buvid3 = JSONBox.string(data["b_3"])
             buvid4 = JSONBox.string(data["b_4"])
         }
+        let anonymous = "buvid3=\(buvid3);buvid4=\(buvid4);"
+        let cookie = CookieSupport.merge(anonymous, AccountStore.shared.cookie(for: .bilibili))
         return [
             "User-Agent": userAgent,
             "Referer": "https://live.bilibili.com/",
-            "Cookie": "buvid3=\(buvid3);buvid4=\(buvid4);",
+            "Cookie": cookie,
         ]
     }
 

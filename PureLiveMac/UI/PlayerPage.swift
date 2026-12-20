@@ -3,6 +3,7 @@ import SwiftUI
 struct PlayerPage: View {
     let room: LiveRoom
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var accounts: AccountStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session = PlaybackSession()
     @State private var detail: LiveRoom?
@@ -23,6 +24,9 @@ struct PlayerPage: View {
                 Button(library.isFavorite(detail ?? room) ? "已关注" : "关注") {
                     library.toggleFavorite(detail ?? room)
                 }
+                Text(accounts.isLoggedIn(room.platform) ? "已登录，按账号最高画质" : "未登录，使用当前可用画质")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Button("关闭") {
                     session.stop()
                     dismiss()
@@ -66,6 +70,9 @@ struct PlayerPage: View {
             .padding(16)
         }
         .task { await start() }
+        .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
+            Task { await start() }
+        }
         .onDisappear { session.stop() }
     }
 

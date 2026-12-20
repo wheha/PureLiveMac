@@ -9,6 +9,7 @@ enum SidebarItem: Hashable {
 
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var accounts: AccountStore
     @State private var selection: SidebarItem = .recommend(.bilibili)
     @State private var categories: [LivePlatform: [LiveCategory]] = [:]
     @State private var rooms: [LiveRoom] = []
@@ -16,6 +17,7 @@ struct RootView: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var openedRoom: LiveRoom?
+    @State private var showAccounts = false
 
     var body: some View {
         NavigationSplitView {
@@ -23,6 +25,14 @@ struct RootView: View {
                 Section("关注") {
                     Label("我的关注", systemImage: "star").tag(SidebarItem.favorites)
                     Label("观看历史", systemImage: "clock").tag(SidebarItem.history)
+                }
+                Section("账号") {
+                    Button {
+                        showAccounts = true
+                    } label: {
+                        Label(accountSummary, systemImage: "person.crop.circle")
+                    }
+                    .buttonStyle(.plain)
                 }
                 ForEach(LivePlatform.allCases) { platform in
                     Section(platform.title) {
@@ -45,6 +55,7 @@ struct RootView: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await search() } }
                     Button("搜索") { Task { await search() } }
+                    Button("账号") { showAccounts = true }
                 }
                 .padding(12)
                 if loading {
@@ -74,10 +85,20 @@ struct RootView: View {
         .sheet(item: $openedRoom) { room in
             PlayerPage(room: room)
                 .environmentObject(library)
+                .environmentObject(accounts)
                 .frame(minWidth: 960, minHeight: 620)
+        }
+        .sheet(isPresented: $showAccounts) {
+            AccountSheet()
+                .environmentObject(accounts)
         }
         .task { await loadCategories() }
         .task(id: selection) { await reload() }
+    }
+
+    private var accountSummary: String {
+        let loggedIn = LivePlatform.allCases.filter { accounts.isLoggedIn($0) }.count
+        return loggedIn == 0 ? "登录账号" : "已登录 \(loggedIn) 个平台"
     }
 
     private var title: String {
