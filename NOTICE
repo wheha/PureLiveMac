@@ -1,0 +1,12 @@
+PureLiveMac
+Copyright (C) 2026
+
+This program is free software under the GNU Affero General Public License v3.0.
+
+Stream discovery for Bilibili, Douyu, Huya, and Douyin is ported from the Pure Live
+project maintained at https://github.com/liuchuancong/pure_live, which is
+itself derived from https://github.com/Jackiu1997/pure_live.
+
+Playback uses the macOS system media stack and VideoToolbox. The Flutter
+player, software-decode defaults, and non-macOS platforms from the upstream
+project are not included.
