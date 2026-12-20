@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ChromeBar: View {
     let tabs: [LiveRoom]
+    let sleepingIDs: Set<String>
     let selectedRoomID: String?
     let statusText: String
     let statusLive: Bool
@@ -73,11 +74,18 @@ struct ChromeBar: View {
             Button {
                 onSelectRoom(room)
             } label: {
-                Text(room.tabTitle)
-                    .font(.system(size: 12, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? ChromeTheme.text : ChromeTheme.muted)
-                    .lineLimit(1)
-                    .frame(maxWidth: 120, alignment: .leading)
+                HStack(spacing: 4) {
+                    Text(room.tabTitle)
+                        .font(.system(size: 12, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? ChromeTheme.text : ChromeTheme.muted)
+                        .lineLimit(1)
+                    if sleepingIDs.contains(room.id) {
+                        Text("休眠")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(ChromeTheme.faint)
+                    }
+                }
+                .frame(maxWidth: 140, alignment: .leading)
             }
             .buttonStyle(.plain)
 

@@ -2,8 +2,10 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
+    @State private var rail: RailItem = .explore
     @State private var selection: SidebarItem = .recommend(.bilibili)
     @State private var lastPlatform: LivePlatform = .bilibili
+    @State private var expandedPlatforms: Set<LivePlatform> = [.bilibili]
     @State private var categories: [LivePlatform: [LiveCategory]] = [:]
     @State private var rooms: [LiveRoom] = []
     @State private var searchText = ""
@@ -22,6 +24,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             ChromeBar(
                 tabs: openedRooms,
+                sleepingIDs: sleepingIDs,
                 selectedRoomID: selectedRoomID,
                 statusText: statusText,
                 statusLive: watchingRoom?.isLive == true,
@@ -35,15 +38,14 @@ struct RootView: View {
             )
 
             HStack(spacing: 0) {
-                SidebarView(
+                IconRail(selection: rail, onSelect: selectRail)
+
+                PlatformColumn(
                     selection: $selection,
-                    favoritesCount: library.favorites.count,
-                    historyCount: library.history.count,
-                    openedRooms: openedRooms,
-                    selectedRoomID: selectedRoomID,
-                    categories: categories[sidebarPlatform] ?? [],
-                    platform: sidebarPlatform,
-                    onOpenRoom: { selectRoom($0) }
+                    expandedPlatforms: $expandedPlatforms,
+                    rail: rail,
+                    categories: categories,
+                    onBrowse: { selectedRoomID = nil }
                 )
 
                 content
@@ -69,7 +71,6 @@ struct RootView: View {
         }
         .task { await loadCategories() }
         .task(id: selection) {
-            selectedRoomID = nil
             searching = false
             await reload(reset: true)
         }
@@ -78,23 +79,33 @@ struct RootView: View {
             await runScreenshotDemo()
         }
         .onChange(of: selection) { _, newValue in
-            if case .recommend(let platform) = newValue { lastPlatform = platform }
-            if case .area(let area) = newValue { lastPlatform = area.platform }
+            if case .recommend(let platform) = newValue {
+                lastPlatform = platform
+                rail = .explore
+            }
+            if case .area(let area) = newValue {
+                lastPlatform = area.platform
+                rail = .explore
+            }
         }
     }
 
-    @ViewBuilder
     private var content: some View {
-        if let room = watchingRoom {
-            PlayerPage(room: room) { fresh in
-                liveDetails[fresh.id] = fresh
-                if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
-                    openedRooms[index] = fresh
-                }
-            }
-            .id(room.id)
-        } else {
+        ZStack {
             browse
+                .opacity(watchingRoom == nil ? 1 : 0)
+                .allowsHitTesting(watchingRoom == nil)
+
+            ForEach(openedRooms) { room in
+                PlayerPage(room: room, isActive: selectedRoomID == room.id) { fresh in
+                    liveDetails[fresh.id] = fresh
+                    if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
+                        openedRooms[index] = fresh
+                    }
+                }
+                .opacity(selectedRoomID == room.id ? 1 : 0)
+                .allowsHitTesting(selectedRoomID == room.id)
+            }
         }
     }
 
@@ -143,6 +154,10 @@ struct RootView: View {
         return liveDetails[selectedRoomID] ?? openedRooms.first { $0.id == selectedRoomID }
     }
 
+    private var sleepingIDs: Set<String> {
+        Set(openedRooms.map(\.id).filter { $0 != selectedRoomID })
+    }
+
     private var statusText: String {
         if let room = watchingRoom {
             if room.isLive {
@@ -172,11 +187,16 @@ struct RootView: View {
             let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             return keyword.isEmpty ? "搜索" : "搜索：\(keyword)"
         }
-        switch selection {
-        case .recommend: return "推荐"
+        switch rail {
         case .favorites: return "关注"
-        case .history: return "最近看过"
-        case .area(let area): return area.areaName
+        case .history: return "历史"
+        case .explore:
+            switch selection {
+            case .recommend: return "推荐"
+            case .favorites: return "关注"
+            case .history: return "最近看过"
+            case .area(let area): return area.areaName
+            }
         }
     }
 
@@ -227,6 +247,20 @@ struct RootView: View {
         }
         .frame(maxWidth: 360)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func selectRail(_ item: RailItem) {
+        rail = item
+        selectedRoomID = nil
+        switch item {
+        case .explore:
+            if case .favorites = selection { selection = .recommend(lastPlatform) }
+            if case .history = selection { selection = .recommend(lastPlatform) }
+        case .favorites:
+            selection = .favorites
+        case .history:
+            selection = .history
+        }
     }
 
     private func openRoom(_ room: LiveRoom) {
@@ -331,38 +365,45 @@ struct RootView: View {
     }
 
     private func runScreenshotDemo() async {
+        rail = .explore
+        selection = .recommend(.bilibili)
+        expandedPlatforms = []
         for _ in 0..<40 {
             if rooms.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        ScreenshotDemo.capture(named: "01-browse.png")
+        ScreenshotDemo.capture(named: "01-icon-rail-platforms.png")
+
+        expandedPlatforms = [.bilibili]
+        for _ in 0..<20 {
+            if !(categories[.bilibili] ?? []).isEmpty { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        ScreenshotDemo.capture(named: "02-category-expanded.png")
 
         let liveRooms = rooms.filter(\.isLive)
         let picks = Array((liveRooms.isEmpty ? rooms : liveRooms).prefix(2))
         guard picks.count == 2 else {
-            ScreenshotDemo.capture(named: "02-browse-not-enough-rooms.png")
+            ScreenshotDemo.capture(named: "03-not-enough-rooms.png")
             NSApp.terminate(nil)
             return
         }
 
         openRoom(picks[0])
         try? await Task.sleep(nanoseconds: 8_000_000_000)
-        ScreenshotDemo.capture(named: "02-watch-first-room.png")
+        ScreenshotDemo.capture(named: "03-one-room-open.png")
 
         selectedRoomID = nil
-        try? await Task.sleep(nanoseconds: 800_000_000)
+        try? await Task.sleep(nanoseconds: 600_000_000)
         openRoom(picks[1])
         try? await Task.sleep(nanoseconds: 8_000_000_000)
-        ScreenshotDemo.capture(named: "03-two-room-tabs.png")
+        ScreenshotDemo.capture(named: "04-two-tabs-active-playing.png")
 
         selectRoom(picks[0])
         try? await Task.sleep(nanoseconds: 6_000_000_000)
-        ScreenshotDemo.capture(named: "04-switch-tab.png")
-
-        closeRoom(picks[0])
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
-        ScreenshotDemo.capture(named: "05-after-close.png")
+        ScreenshotDemo.capture(named: "05-switch-tab.png")
 
         try? await Task.sleep(nanoseconds: 500_000_000)
         NSApp.terminate(nil)

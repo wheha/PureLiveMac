@@ -25,7 +25,7 @@ jobs:
           export PURELIVE_SCREENSHOT_DIR="$OUT"
           "$APP/Contents/MacOS/PureLiveMac" > app.log 2>&1 &
           PID=$!
-          for i in $(seq 1 120); do
+          for i in $(seq 1 140); do
             if ! kill -0 "$PID" 2>/dev/null; then
               break
             fi
@@ -44,11 +44,13 @@ jobs:
             cp -R "$CONTAINER/." "$OUT/" || true
           fi
           ls -la "$OUT"
-          test -f "$OUT/01-browse.png"
-          test -f "$OUT/03-two-room-tabs.png"
-          test -f "$OUT/05-after-close.png"
+          test -f "$OUT/01-icon-rail-platforms.png"
+          test -f "$OUT/02-category-expanded.png"
+          test -f "$OUT/03-one-room-open.png"
+          test -f "$OUT/04-two-tabs-active-playing.png"
+          test -f "$OUT/05-switch-tab.png"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: chrome-ui-real
+          name: orca-layout-real
           path: screenshots/

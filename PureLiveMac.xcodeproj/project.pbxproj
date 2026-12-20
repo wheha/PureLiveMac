@@ -28,6 +28,8 @@
 		0000000000000000000000E4 /* ChromeBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* ChromeBar.swift */; };
 		0000000000000000000000E5 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000085 /* SidebarView.swift */; };
 		0000000000000000000000E6 /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000086 /* ScreenshotDemo.swift */; };
+		0000000000000000000000E7 /* IconRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000087 /* IconRail.swift */; };
+		0000000000000000000000E8 /* PlatformColumn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000088 /* PlatformColumn.swift */; };
 		000000000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* Assets.xcassets */; };
 		00000000000000000000012D /* QualitySelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012C /* QualitySelectionTests.swift */; };
 		00000000000000000000012F /* SiteResolveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* SiteResolveTests.swift */; };
@@ -67,8 +69,9 @@
 		000000000000000000000082 /* RoomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCard.swift; sourceTree = "<group>"; };
 		000000000000000000000083 /* CoverWall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverWall.swift; sourceTree = "<group>"; };
 		000000000000000000000084 /* ChromeBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeBar.swift; sourceTree = "<group>"; };
-		000000000000000000000085 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		000000000000000000000086 /* ScreenshotDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDemo.swift; sourceTree = "<group>"; };
+		000000000000000000000087 /* IconRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconRail.swift; sourceTree = "<group>"; };
+		000000000000000000000088 /* PlatformColumn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformColumn.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		000000000000000000000015 /* PureLiveMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PureLiveMac.entitlements; sourceTree = "<group>"; };
@@ -147,11 +150,12 @@
 				000000000000000000000084 /* ChromeBar.swift */,
 				000000000000000000000080 /* ChromeTheme.swift */,
 				000000000000000000000083 /* CoverWall.swift */,
+				000000000000000000000087 /* IconRail.swift */,
+				000000000000000000000088 /* PlatformColumn.swift */,
 				00000000000000000000006F /* PlayerPage.swift */,
 				000000000000000000000082 /* RoomCard.swift */,
 				000000000000000000000070 /* RootView.swift */,
 				000000000000000000000086 /* ScreenshotDemo.swift */,
-				000000000000000000000085 /* SidebarView.swift */,
 				000000000000000000000081 /* WindowChrome.swift */,
 			);
 			path = UI;
@@ -259,8 +263,9 @@
 				0000000000000000000000E2 /* RoomCard.swift in Sources */,
 				0000000000000000000000E3 /* CoverWall.swift in Sources */,
 				0000000000000000000000E4 /* ChromeBar.swift in Sources */,
-				0000000000000000000000E5 /* SidebarView.swift in Sources */,
 				0000000000000000000000E6 /* ScreenshotDemo.swift in Sources */,
+				0000000000000000000000E7 /* IconRail.swift in Sources */,
+				0000000000000000000000E8 /* PlatformColumn.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

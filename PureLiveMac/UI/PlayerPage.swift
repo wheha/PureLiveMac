@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlayerPage: View {
     let room: LiveRoom
+    var isActive: Bool = true
     @EnvironmentObject private var library: LibraryStore
     @StateObject private var session = PlaybackSession()
     @State private var detail: LiveRoom?
@@ -10,6 +11,7 @@ struct PlayerPage: View {
     @State private var loading = true
     @State private var errorText: String?
     @State private var offline = false
+    @State private var sleeping = false
 
     var onDetail: ((LiveRoom) -> Void)? = nil
 
@@ -21,7 +23,9 @@ struct PlayerPage: View {
                     offlinePage
                 } else {
                     PlayerSurface(session: session)
-                    if loading {
+                    if sleeping || !isActive {
+                        sleepPage
+                    } else if loading {
                         ProgressView("正在进入直播间")
                             .tint(.white)
                             .foregroundStyle(.white)
@@ -35,7 +39,13 @@ struct PlayerPage: View {
             metaBar
         }
         .background(ChromeTheme.content)
-        .task { await start() }
+        .task(id: isActive) {
+            if isActive {
+                await start()
+            } else {
+                sleepPlayback()
+            }
+        }
         .onDisappear { session.stop() }
     }
 
@@ -82,7 +92,7 @@ struct PlayerPage: View {
                         .frame(width: 180)
                     }
                     Spacer()
-                    Text(session.qualityName.isEmpty ? session.decoderText : "\(session.qualityName) · \(session.decoderText)")
+                    Text(playbackStatusText)
                         .font(.system(size: 11))
                         .foregroundStyle(ChromeTheme.faint)
                 }
@@ -106,6 +116,12 @@ struct PlayerPage: View {
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    private var playbackStatusText: String {
+        if sleeping || !isActive { return "已休眠 · 停止解码" }
+        if session.qualityName.isEmpty { return session.decoderText }
+        return "\(session.qualityName) · \(session.decoderText)"
+    }
+
     private var offlinePage: some View {
         VStack(spacing: 10) {
             Text("这个房间当前没有开播")
@@ -114,6 +130,25 @@ struct PlayerPage: View {
             Text(current.nick)
                 .foregroundStyle(.white.opacity(0.7))
         }
+    }
+
+    private var sleepPage: some View {
+        VStack(spacing: 8) {
+            Text("已休眠")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+            Text("切回这个标签后继续播放")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.72))
+    }
+
+    private func sleepPlayback() {
+        sleeping = true
+        loading = false
+        session.sleep()
     }
 
     private func failurePage(_ message: String) -> some View {
@@ -142,6 +177,7 @@ struct PlayerPage: View {
     }
 
     private func start() async {
+        sleeping = false
         loading = true
         errorText = nil
         offline = false
@@ -151,12 +187,20 @@ struct PlayerPage: View {
             detail = fresh
             library.remember(fresh)
             onDetail?(fresh)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
             guard fresh.isLive else {
                 offline = true
                 loading = false
                 return
             }
             let list = try await site.qualities(for: fresh)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
             qualities = list.sorted { $0.sort > $1.sort }
             guard let best = SiteRegistry.highestQuality(in: qualities) else {
                 throw SiteError.message("没有可用画质")
@@ -170,11 +214,16 @@ struct PlayerPage: View {
     }
 
     private func play(_ quality: LiveQuality) async {
+        guard isActive else { return }
         loading = true
         errorText = nil
         do {
             let site = SiteRegistry.site(for: room.platform)
             let resolution = try await site.resolve(room: detail ?? room, quality: quality)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
             session.play(resolution: resolution)
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
