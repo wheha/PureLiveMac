@@ -34,8 +34,8 @@ final class PlayerNSView: NSView {
 
     func attach(_ session: PlaybackSession) {
         self.session = session
-        if session.flvPlayer.displayLayer.superlayer == nil {
-            layer?.addSublayer(session.flvPlayer.displayLayer)
+        if session.mpvPlayer.videoLayer.superlayer == nil {
+            layer?.addSublayer(session.mpvPlayer.videoLayer)
         }
         if avLayer.superlayer == nil {
             layer?.addSublayer(avLayer)
@@ -50,10 +50,17 @@ final class PlayerNSView: NSView {
 
     func refresh() {
         let bounds = self.bounds
-        session?.flvPlayer.displayLayer.frame = bounds
+        if let videoLayer = session?.mpvPlayer.videoLayer {
+            videoLayer.frame = bounds
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            videoLayer.contentsScale = scale
+            if let metalLayer = videoLayer as? CAMetalLayer {
+                metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            }
+        }
         avLayer.frame = bounds
         let useAV = session?.usesAVPlayer == true
         avLayer.isHidden = !useAV
-        session?.flvPlayer.displayLayer.isHidden = useAV
+        session?.mpvPlayer.videoLayer.isHidden = useAV
     }
 }

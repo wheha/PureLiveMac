@@ -9,19 +9,22 @@ final class PlaybackSession: ObservableObject {
     @Published var errorText: String?
     @Published var qualityName = ""
     @Published var lineIndex = 0
+    @Published var usesAVPlayer = false
 
-    let flvPlayer = FLVHardwarePlayer()
+    let mpvPlayer = MPVLivePlayer()
     let avPlayer = AVPlayer()
 
     private(set) var lines: [PlayLine] = []
     private var endObserver: NSObjectProtocol?
+    private var playGeneration = 0
+    private var readyWatch: Task<Void, Never>?
 
     init() {
-        flvPlayer.onStatus = { [weak self] text in
+        mpvPlayer.onStatus = { [weak self] text in
             self?.decoderText = text
         }
-        flvPlayer.onFailure = { [weak self] message in
-            self?.failOver(message)
+        mpvPlayer.onFailure = { [weak self] message in
+            self?.handleFailure(message)
         }
     }
 
@@ -40,18 +43,17 @@ final class PlaybackSession: ObservableObject {
     }
 
     func stop() {
-        flvPlayer.stop()
+        playGeneration += 1
+        readyWatch?.cancel()
+        readyWatch = nil
+        mpvPlayer.stop()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
+        usesAVPlayer = false
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
-    }
-
-    var usesAVPlayer: Bool {
-        guard lines.indices.contains(lineIndex) else { return false }
-        return lines[lineIndex].format == .hls
     }
 
     private func playCurrentLine() {
@@ -61,30 +63,58 @@ final class PlaybackSession: ObservableObject {
             return
         }
         let line = lines[lineIndex]
-        statusText = line.format == .hls ? "系统播放器" : "FLV 硬解"
+        statusText = "libmpv"
         decoderText = "正在打开"
+        usesAVPlayer = false
         guard let url = URL(string: line.url) else {
-            failOver("播放地址无效")
+            handleFailure("播放地址无效")
             return
         }
-        if line.format == .hls || line.url.lowercased().contains(".m3u8") {
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
-            let item = AVPlayerItem(asset: asset)
-            avPlayer.replaceCurrentItem(with: item)
-            avPlayer.play()
-            decoderText = "HLS · VideoToolbox"
-            endObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemFailedToPlayToEndTime,
-                object: item,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.failOver("当前线路播放失败")
-                }
+        let generation = playGeneration
+        mpvPlayer.play(url: url, headers: line.headers)
+        readyWatch = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard let self, !Task.isCancelled, self.playGeneration == generation else { return }
+            if !self.mpvPlayer.isReady && !self.usesAVPlayer {
+                self.handleFailure("libmpv 打开画面超时")
             }
-        } else {
-            flvPlayer.play(url: url, headers: line.headers)
         }
+    }
+
+    private func playHLSFallback(_ line: PlayLine, url: URL) {
+        readyWatch?.cancel()
+        mpvPlayer.stop()
+        usesAVPlayer = true
+        statusText = "系统播放器"
+        decoderText = "HLS · VideoToolbox"
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
+        let item = AVPlayerItem(asset: asset)
+        avPlayer.replaceCurrentItem(with: item)
+        avPlayer.play()
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.failOver("当前线路播放失败")
+            }
+        }
+    }
+
+    private func handleFailure(_ message: String) {
+        guard lines.indices.contains(lineIndex) else {
+            errorText = message
+            decoderText = "播放失败"
+            return
+        }
+        let line = lines[lineIndex]
+        let isHLS = line.format == .hls || line.url.lowercased().contains(".m3u8")
+        if isHLS && !usesAVPlayer, let url = URL(string: line.url) {
+            playHLSFallback(line, url: url)
+            return
+        }
+        failOver(message)
     }
 
     private func failOver(_ message: String) {
