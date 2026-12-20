@@ -50,11 +50,8 @@ struct IconRail: View {
             }
             Spacer()
         }
-        .padding(.top, 12)
+        .padding(.top, 8)
         .frame(width: 64)
-        .background(Color(red: 0.07, green: 0.07, blue: 0.08))
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(ChromeTheme.line).frame(width: 1)
-        }
+        .background(Color.clear)
     }
 }

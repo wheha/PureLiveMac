@@ -15,7 +15,7 @@ struct PlatformColumn: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(ChromeTheme.faint)
                 .padding(.horizontal, 14)
-                .padding(.top, 14)
+                .padding(.top, 8)
                 .padding(.bottom, 8)
 
             ScrollView {
@@ -28,11 +28,8 @@ struct PlatformColumn: View {
                 .padding(.bottom, 12)
             }
         }
-        .frame(width: 196)
-        .background(ChromeTheme.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(ChromeTheme.line).frame(width: 1)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.clear)
     }
 
     private var headerTitle: String {

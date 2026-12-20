@@ -4,20 +4,13 @@ struct ChromeBar: View {
     let tabs: [LiveRoom]
     let sleepingIDs: Set<String>
     let selectedRoomID: String?
-    let statusText: String
-    let statusLive: Bool
-    @Binding var searchText: String
     let onSelectRecommend: () -> Void
     let onSelectRoom: (LiveRoom) -> Void
     let onCloseRoom: (LiveRoom) -> Void
     let onPlus: () -> Void
-    let onSearch: () -> Void
-    let onAccount: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 70, height: 1)
-
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     recommendTab
@@ -28,16 +21,10 @@ struct ChromeBar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: 42, alignment: .leading)
-
-            Spacer(minLength: 8)
-
-            statusLabel
-            searchField
-            accountButton
         }
-        .padding(.trailing, 12)
+        .padding(.horizontal, 10)
         .frame(height: 42)
-        .background(ChromeTheme.chrome)
+        .background(ChromeTheme.content)
         .background(WindowDragRegion())
         .overlay(alignment: .bottom) {
             Rectangle().fill(ChromeTheme.line).frame(height: 1)
@@ -127,48 +114,5 @@ struct ChromeBar: View {
         }
         .buttonStyle(.plain)
         .help("找房间")
-    }
-
-    private var statusLabel: some View {
-        HStack(spacing: 6) {
-            if statusLive {
-                Circle()
-                    .fill(ChromeTheme.live)
-                    .frame(width: 6, height: 6)
-            }
-            Text(statusText)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(statusLive ? ChromeTheme.live : ChromeTheme.muted)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: 180, alignment: .trailing)
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(ChromeTheme.faint)
-            TextField("搜索房间或主播", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(ChromeTheme.text)
-                .onSubmit(onSearch)
-        }
-        .padding(.horizontal, 8)
-        .frame(width: 168, height: 26)
-        .background(ChromeTheme.field)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-    }
-
-    private var accountButton: some View {
-        Button(action: onAccount) {
-            Image(systemName: "person.crop.circle")
-                .font(.system(size: 16))
-                .foregroundStyle(ChromeTheme.muted)
-                .frame(width: 26, height: 26)
-        }
-        .buttonStyle(.plain)
-        .help("账号")
     }
 }

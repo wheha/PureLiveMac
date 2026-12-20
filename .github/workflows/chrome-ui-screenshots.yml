@@ -44,13 +44,10 @@ jobs:
             cp -R "$CONTAINER/." "$OUT/" || true
           fi
           ls -la "$OUT"
-          test -f "$OUT/01-icon-rail-platforms.png"
-          test -f "$OUT/02-category-expanded.png"
-          test -f "$OUT/03-one-room-open.png"
-          test -f "$OUT/04-two-tabs-active-playing.png"
-          test -f "$OUT/05-switch-tab.png"
+          test -f "$OUT/01-browse.png"
+          test -f "$OUT/02-watch-two-tabs.png"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: orca-layout-real
+          name: orca-island-real
           path: screenshots/

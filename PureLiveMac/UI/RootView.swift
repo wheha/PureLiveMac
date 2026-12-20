@@ -21,38 +21,38 @@ struct RootView: View {
     @State private var showAccount = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ChromeBar(
-                tabs: openedRooms,
-                sleepingIDs: sleepingIDs,
-                selectedRoomID: selectedRoomID,
-                statusText: statusText,
-                statusLive: watchingRoom?.isLive == true,
+        HStack(alignment: .top, spacing: 8) {
+            SidebarPanel(
+                rail: rail,
+                selection: $selection,
+                expandedPlatforms: $expandedPlatforms,
                 searchText: $searchText,
-                onSelectRecommend: { selectedRoomID = nil },
-                onSelectRoom: { selectRoom($0) },
-                onCloseRoom: { closeRoom($0) },
-                onPlus: { selectedRoomID = nil },
+                categories: categories,
+                onSelectRail: selectRail,
+                onBrowse: { selectedRoomID = nil },
                 onSearch: { Task { await search() } },
                 onAccount: { showAccount = true }
             )
 
-            HStack(spacing: 0) {
-                IconRail(selection: rail, onSelect: selectRail)
-
-                PlatformColumn(
-                    selection: $selection,
-                    expandedPlatforms: $expandedPlatforms,
-                    rail: rail,
-                    categories: categories,
-                    onBrowse: { selectedRoomID = nil }
+            VStack(spacing: 0) {
+                ChromeBar(
+                    tabs: openedRooms,
+                    sleepingIDs: sleepingIDs,
+                    selectedRoomID: selectedRoomID,
+                    onSelectRecommend: { selectedRoomID = nil },
+                    onSelectRoom: { selectRoom($0) },
+                    onCloseRoom: { closeRoom($0) },
+                    onPlus: { selectedRoomID = nil }
                 )
 
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(ChromeTheme.content)
             }
+            .background(ChromeTheme.content)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .padding(8)
         .background(ChromeTheme.chrome)
         .background(WindowChromeInstaller())
         .preferredColorScheme(.dark)
@@ -156,30 +156,6 @@ struct RootView: View {
 
     private var sleepingIDs: Set<String> {
         Set(openedRooms.map(\.id).filter { $0 != selectedRoomID })
-    }
-
-    private var statusText: String {
-        if let room = watchingRoom {
-            if room.isLive {
-                if room.watching.isEmpty { return "直播中" }
-                return "直播中 · \(room.watching)"
-            }
-            return room.statusTitle.isEmpty ? "未开播" : room.statusTitle
-        }
-        if searching {
-            let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return keyword.isEmpty ? "搜索" : "搜索 · \(keyword)"
-        }
-        return browseStatus
-    }
-
-    private var browseStatus: String {
-        switch selection {
-        case .recommend(let platform): return "\(platform.title) · 推荐"
-        case .favorites: return "关注"
-        case .history: return "最近看过"
-        case .area(let area): return "\(area.platform.title) · \(area.areaName)"
-        }
     }
 
     private var browseTitle: String {
@@ -367,43 +343,29 @@ struct RootView: View {
     private func runScreenshotDemo() async {
         rail = .explore
         selection = .recommend(.bilibili)
-        expandedPlatforms = []
+        expandedPlatforms = [.bilibili]
         for _ in 0..<40 {
             if rooms.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        ScreenshotDemo.capture(named: "01-icon-rail-platforms.png")
-
-        expandedPlatforms = [.bilibili]
-        for _ in 0..<20 {
-            if !(categories[.bilibili] ?? []).isEmpty { break }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-        }
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        ScreenshotDemo.capture(named: "02-category-expanded.png")
+        ScreenshotDemo.capture(named: "01-browse.png")
 
         let liveRooms = rooms.filter(\.isLive)
         let picks = Array((liveRooms.isEmpty ? rooms : liveRooms).prefix(2))
         guard picks.count == 2 else {
-            ScreenshotDemo.capture(named: "03-not-enough-rooms.png")
+            ScreenshotDemo.capture(named: "02-not-enough-rooms.png")
             NSApp.terminate(nil)
             return
         }
 
         openRoom(picks[0])
         try? await Task.sleep(nanoseconds: 8_000_000_000)
-        ScreenshotDemo.capture(named: "03-one-room-open.png")
-
         selectedRoomID = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
         openRoom(picks[1])
         try? await Task.sleep(nanoseconds: 8_000_000_000)
-        ScreenshotDemo.capture(named: "04-two-tabs-active-playing.png")
-
-        selectRoom(picks[0])
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
-        ScreenshotDemo.capture(named: "05-switch-tab.png")
+        ScreenshotDemo.capture(named: "02-watch-two-tabs.png")
 
         try? await Task.sleep(nanoseconds: 500_000_000)
         NSApp.terminate(nil)
