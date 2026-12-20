@@ -29,7 +29,7 @@ struct IconRail: View {
     let onSelect: (RailItem) -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             ForEach(RailItem.allCases) { item in
                 Button {
                     onSelect(item)
@@ -41,7 +41,7 @@ struct IconRail: View {
                             .font(.system(size: 10, weight: .medium))
                     }
                     .foregroundStyle(selection == item ? ChromeTheme.text : ChromeTheme.muted)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 46, height: 44)
                     .background(selection == item ? ChromeTheme.selectedRow : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
@@ -50,8 +50,8 @@ struct IconRail: View {
             }
             Spacer()
         }
-        .padding(.top, 8)
-        .frame(width: 64)
+        .padding(.top, 2)
+        .frame(width: 60)
         .background(Color.clear)
     }
 }

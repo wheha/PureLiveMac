@@ -18,7 +18,7 @@ struct RootView: View {
     @State private var openedRooms: [LiveRoom] = []
     @State private var selectedRoomID: String?
     @State private var liveDetails: [String: LiveRoom] = [:]
-    @State private var showAccount = false
+    @State private var showSettings = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -31,7 +31,7 @@ struct RootView: View {
                 onSelectRail: selectRail,
                 onBrowse: { selectedRoomID = nil },
                 onSearch: { Task { await search() } },
-                onAccount: { showAccount = true }
+                onSettings: { showSettings = true }
             )
 
             VStack(spacing: 0) {
@@ -50,24 +50,22 @@ struct RootView: View {
                     .background(ChromeTheme.content)
             }
             .background(ChromeTheme.content)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .padding(8)
+        .padding(6)
         .background(ChromeTheme.chrome)
         .background(WindowChromeInstaller())
         .preferredColorScheme(.dark)
         .ignoresSafeArea(.container, edges: .top)
-        .popover(isPresented: $showAccount) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("账号")
-                    .font(.headline)
-                Text("当前还没有登录。未登录也可以看推荐和直播。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        .overlay {
+            if showSettings {
+                ZStack {
+                    Color.black.opacity(0.35)
+                        .ignoresSafeArea()
+                        .onTapGesture { showSettings = false }
+                    SettingsPanel { showSettings = false }
+                }
             }
-            .padding(16)
-            .frame(width: 240)
         }
         .task { await loadCategories() }
         .task(id: selection) {
@@ -112,19 +110,6 @@ struct RootView: View {
     @ViewBuilder
     private var browse: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(browseTitle)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(ChromeTheme.text)
-                Spacer()
-                Text(countLabel)
-                    .font(.system(size: 12))
-                    .foregroundStyle(ChromeTheme.muted)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 8)
-
             if loading && rooms.isEmpty {
                 ProgressView("正在加载")
                     .tint(.white)
@@ -156,28 +141,6 @@ struct RootView: View {
 
     private var sleepingIDs: Set<String> {
         Set(openedRooms.map(\.id).filter { $0 != selectedRoomID })
-    }
-
-    private var browseTitle: String {
-        if searching {
-            let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return keyword.isEmpty ? "搜索" : "搜索：\(keyword)"
-        }
-        switch rail {
-        case .favorites: return "关注"
-        case .history: return "历史"
-        case .explore:
-            switch selection {
-            case .recommend: return "推荐"
-            case .favorites: return "关注"
-            case .history: return "最近看过"
-            case .area(let area): return area.areaName
-            }
-        }
-    }
-
-    private var countLabel: String {
-        rooms.isEmpty ? "" : "\(rooms.count) 个房间"
     }
 
     private var emptyTitle: String {
@@ -351,23 +314,11 @@ struct RootView: View {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         ScreenshotDemo.capture(named: "01-browse.png")
 
-        let liveRooms = rooms.filter(\.isLive)
-        let picks = Array((liveRooms.isEmpty ? rooms : liveRooms).prefix(2))
-        guard picks.count == 2 else {
-            ScreenshotDemo.capture(named: "02-not-enough-rooms.png")
-            NSApp.terminate(nil)
-            return
-        }
+        showSettings = true
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        ScreenshotDemo.capture(named: "02-settings.png")
 
-        openRoom(picks[0])
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
-        selectedRoomID = nil
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        openRoom(picks[1])
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
-        ScreenshotDemo.capture(named: "02-watch-two-tabs.png")
-
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        try? await Task.sleep(nanoseconds: 400_000_000)
         NSApp.terminate(nil)
     }
 }

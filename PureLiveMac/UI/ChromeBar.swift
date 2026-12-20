@@ -23,7 +23,7 @@ struct ChromeBar: View {
             .frame(maxWidth: .infinity, maxHeight: 42, alignment: .leading)
         }
         .padding(.horizontal, 10)
-        .frame(height: 42)
+        .frame(height: 38)
         .background(ChromeTheme.content)
         .background(WindowDragRegion())
         .overlay(alignment: .bottom) {

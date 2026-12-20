@@ -10,13 +10,13 @@ struct CoverWall: View {
     var body: some View {
         GeometryReader { geo in
             let columns = columnCount(for: geo.size.width)
-            let spacing: CGFloat = 16
-            let inset: CGFloat = 20
+            let spacing: CGFloat = 12
+            let inset: CGFloat = 12
             let usable = max(geo.size.width - inset * 2, 1)
             let cardWidth = (usable - spacing * CGFloat(columns - 1)) / CGFloat(columns)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(Array(rows(columns: columns).enumerated()), id: \.offset) { _, row in
                         HStack(alignment: .top, spacing: spacing) {
                             ForEach(row) { room in

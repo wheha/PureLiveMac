@@ -45,9 +45,9 @@ jobs:
           fi
           ls -la "$OUT"
           test -f "$OUT/01-browse.png"
-          test -f "$OUT/02-watch-two-tabs.png"
+          test -f "$OUT/02-settings.png"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: orca-island-real
+          name: orca-compact-real
           path: screenshots/

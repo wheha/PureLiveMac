@@ -3,7 +3,6 @@ import SwiftUI
 struct PlatformColumn: View {
     @Binding var selection: SidebarItem
     @Binding var expandedPlatforms: Set<LivePlatform>
-    let rail: RailItem
     let categories: [LivePlatform: [LiveCategory]]
     let onBrowse: () -> Void
 
@@ -11,13 +10,6 @@ struct PlatformColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(headerTitle)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(ChromeTheme.faint)
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(platforms) { platform in
@@ -30,14 +22,6 @@ struct PlatformColumn: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.clear)
-    }
-
-    private var headerTitle: String {
-        switch rail {
-        case .explore: return "平台"
-        case .favorites: return "关注"
-        case .history: return "历史"
-        }
     }
 
     private func platformBlock(_ platform: LivePlatform) -> some View {
