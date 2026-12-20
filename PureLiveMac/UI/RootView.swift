@@ -20,11 +20,13 @@ struct RootView: View {
     @State private var liveDetails: [String: LiveRoom] = [:]
     @State private var showSettings = false
     @State private var platformColumnCollapsed = false
+    @State private var forcedRailTooltip: RailItem?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             SidebarPanel(
                 rail: rail,
+                forcedTooltip: forcedRailTooltip,
                 selection: $selection,
                 expandedPlatforms: $expandedPlatforms,
                 searchText: $searchText,
@@ -319,6 +321,11 @@ struct RootView: View {
         platformColumnCollapsed = true
         try? await Task.sleep(nanoseconds: 800_000_000)
         ScreenshotDemo.capture(named: "02-sidebar-collapsed.png")
+
+        platformColumnCollapsed = false
+        forcedRailTooltip = .explore
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        ScreenshotDemo.capture(named: "03-hover-tooltip.png")
 
         try? await Task.sleep(nanoseconds: 400_000_000)
         NSApp.terminate(nil)

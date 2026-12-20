@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SidebarPanel: View {
     let rail: RailItem
+    var forcedTooltip: RailItem? = nil
     @Binding var selection: SidebarItem
     @Binding var expandedPlatforms: Set<LivePlatform>
     @Binding var searchText: String
@@ -14,24 +15,14 @@ struct SidebarPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            titleRow
+
             HStack(alignment: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: 32)
-                    if platformColumnCollapsed {
-                        Button {
-                            platformColumnCollapsed = false
-                        } label: {
-                            Image(systemName: "sidebar.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(ChromeTheme.muted)
-                                .frame(width: 36, height: 22)
-                        }
-                        .buttonStyle(.plain)
-                        .help("展开平台列")
-                        .padding(.bottom, 4)
-                    }
-                    IconRail(selection: rail, onSelect: onSelectRail)
-                }
+                IconRail(
+                    selection: rail,
+                    forcedTooltip: forcedTooltip,
+                    onSelect: onSelectRail
+                )
 
                 if !platformColumnCollapsed {
                     Rectangle()
@@ -39,13 +30,9 @@ struct SidebarPanel: View {
                         .frame(width: 1)
 
                     VStack(alignment: .leading, spacing: 0) {
-                        Color.clear.frame(height: 32)
-                        HStack(spacing: 6) {
-                            searchField
-                            collapseButton
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
+                        searchField
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
                         PlatformColumn(
                             selection: $selection,
                             expandedPlatforms: $expandedPlatforms,
@@ -72,22 +59,31 @@ struct SidebarPanel: View {
             .buttonStyle(.plain)
             .help("设置")
         }
-        .frame(width: platformColumnCollapsed ? 76 : 248)
-        .background(ChromeTheme.sidebar)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(width: platformColumnCollapsed ? 88 : 248)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(ChromeTheme.sidebar)
+        )
     }
 
-    private var collapseButton: some View {
-        Button {
-            platformColumnCollapsed = true
-        } label: {
-            Image(systemName: "sidebar.left")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(ChromeTheme.muted)
-                .frame(width: 22, height: 26)
+    private var titleRow: some View {
+        HStack(spacing: 6) {
+            Color.clear.frame(width: 68, height: 28)
+            Button {
+                platformColumnCollapsed.toggle()
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ChromeTheme.muted)
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.plain)
+            .help(platformColumnCollapsed ? "展开侧栏" : "收起侧栏")
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .help("收起平台列")
+        .padding(.horizontal, 8)
+        .frame(height: 32)
+        .background(WindowDragRegion())
     }
 
     private var searchField: some View {

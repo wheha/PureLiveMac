@@ -46,8 +46,9 @@ jobs:
           ls -la "$OUT"
           test -f "$OUT/01-sidebar-expanded.png"
           test -f "$OUT/02-sidebar-collapsed.png"
+          test -f "$OUT/03-hover-tooltip.png"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: orca-rail-real
+          name: orca-tooltip-real
           path: screenshots/
