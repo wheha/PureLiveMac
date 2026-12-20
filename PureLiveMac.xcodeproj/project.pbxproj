@@ -1,0 +1,385 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0000000000000000000000C8 /* HTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064 /* HTTPClient.swift */; };
+		0000000000000000000000C9 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000065 /* LibraryStore.swift */; };
+		0000000000000000000000CA /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066 /* Models.swift */; };
+		0000000000000000000000CB /* PureLiveMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000067 /* PureLiveMacApp.swift */; };
+		0000000000000000000000CC /* FLVHardwarePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068 /* FLVHardwarePlayer.swift */; };
+		0000000000000000000000CD /* PlaybackSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069 /* PlaybackSession.swift */; };
+		0000000000000000000000CE /* PlayerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A /* PlayerSurface.swift */; };
+		0000000000000000000000CF /* BilibiliSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B /* BilibiliSite.swift */; };
+		0000000000000000000000D0 /* DouyuSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006C /* DouyuSite.swift */; };
+		0000000000000000000000D1 /* HuyaSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006D /* HuyaSite.swift */; };
+		0000000000000000000000D2 /* LiveSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006E /* LiveSite.swift */; };
+		0000000000000000000000D5 /* DouyinSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* DouyinSite.swift */; };
+		0000000000000000000000D3 /* PlayerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006F /* PlayerPage.swift */; };
+		0000000000000000000000D4 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000070 /* RootView.swift */; };
+		000000000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* Assets.xcassets */; };
+		00000000000000000000012D /* QualitySelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012C /* QualitySelectionTests.swift */; };
+		00000000000000000000012F /* SiteResolveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* SiteResolveTests.swift */; };
+		000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* PlaybackSmokeTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		000000000000000000000020 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000002;
+			remoteInfo = PureLiveMac;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000004 /* PureLiveMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PureLiveMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000005 /* PureLiveMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PureLiveMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000064 /* HTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPClient.swift; sourceTree = "<group>"; };
+		000000000000000000000065 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		000000000000000000000066 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		000000000000000000000067 /* PureLiveMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PureLiveMacApp.swift; sourceTree = "<group>"; };
+		000000000000000000000068 /* FLVHardwarePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLVHardwarePlayer.swift; sourceTree = "<group>"; };
+		000000000000000000000069 /* PlaybackSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSession.swift; sourceTree = "<group>"; };
+		00000000000000000000006A /* PlayerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerSurface.swift; sourceTree = "<group>"; };
+		00000000000000000000006B /* BilibiliSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliSite.swift; sourceTree = "<group>"; };
+		00000000000000000000006C /* DouyuSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyuSite.swift; sourceTree = "<group>"; };
+		00000000000000000000006D /* HuyaSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuyaSite.swift; sourceTree = "<group>"; };
+		00000000000000000000006E /* LiveSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSite.swift; sourceTree = "<group>"; };
+		000000000000000000000075 /* DouyinSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyinSite.swift; sourceTree = "<group>"; };
+		00000000000000000000006F /* PlayerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerPage.swift; sourceTree = "<group>"; };
+		000000000000000000000070 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		000000000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		000000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		000000000000000000000015 /* PureLiveMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PureLiveMac.entitlements; sourceTree = "<group>"; };
+		00000000000000000000012C /* QualitySelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualitySelectionTests.swift; sourceTree = "<group>"; };
+		00000000000000000000012E /* SiteResolveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteResolveTests.swift; sourceTree = "<group>"; };
+		000000000000000000000130 /* PlaybackSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSmokeTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		00000000000000000000000F /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000010 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000000000000000000006 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000007 /* PureLiveMac */,
+				00000000000000000000000B /* PureLiveMacTests */,
+				00000000000000000000000C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		00000000000000000000000C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000004 /* PureLiveMac.app */,
+				000000000000000000000005 /* PureLiveMacTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000007 /* PureLiveMac */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000064 /* HTTPClient.swift */,
+				000000000000000000000065 /* LibraryStore.swift */,
+				000000000000000000000066 /* Models.swift */,
+				000000000000000000000067 /* PureLiveMacApp.swift */,
+				000000000000000000000008 /* Sites */,
+				000000000000000000000009 /* Player */,
+				00000000000000000000000A /* UI */,
+				000000000000000000000012 /* Assets.xcassets */,
+				000000000000000000000014 /* Info.plist */,
+				000000000000000000000015 /* PureLiveMac.entitlements */,
+			);
+			path = PureLiveMac;
+			sourceTree = "<group>";
+		};
+		000000000000000000000008 /* Sites */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000006B /* BilibiliSite.swift */,
+				00000000000000000000006C /* DouyuSite.swift */,
+				00000000000000000000006D /* HuyaSite.swift */,
+				000000000000000000000075 /* DouyinSite.swift */,
+				00000000000000000000006E /* LiveSite.swift */,
+			);
+			path = Sites;
+			sourceTree = "<group>";
+		};
+		000000000000000000000009 /* Player */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000068 /* FLVHardwarePlayer.swift */,
+				000000000000000000000069 /* PlaybackSession.swift */,
+				00000000000000000000006A /* PlayerSurface.swift */,
+			);
+			path = Player;
+			sourceTree = "<group>";
+		};
+		00000000000000000000000A /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000006F /* PlayerPage.swift */,
+				000000000000000000000070 /* RootView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		00000000000000000000000B /* PureLiveMacTests */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000012C /* QualitySelectionTests.swift */,
+				00000000000000000000012E /* SiteResolveTests.swift */,
+				000000000000000000000130 /* PlaybackSmokeTests.swift */,
+			);
+			path = PureLiveMacTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000000000000000000002 /* PureLiveMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000016 /* Build configuration list for PBXNativeTarget "PureLiveMac" */;
+			buildPhases = (
+				00000000000000000000000D /* Sources */,
+				00000000000000000000000F /* Frameworks */,
+				000000000000000000000011 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = PureLiveMac;
+			productName = PureLiveMac;
+			productReference = 000000000000000000000004 /* PureLiveMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000003 /* PureLiveMacTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000017 /* Build configuration list for PBXNativeTarget "PureLiveMacTests" */;
+			buildPhases = (
+				00000000000000000000000E /* Sources */,
+				000000000000000000000010 /* Frameworks */,
+			);
+			buildRules = ();
+			dependencies = (
+				00000000000000000000001F /* PBXTargetDependency */,
+			);
+			name = PureLiveMacTests;
+			productName = PureLiveMacTests;
+			productReference = 000000000000000000000005 /* PureLiveMacTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = 000000000000000000000018 /* Build configuration list for PBXProject "PureLiveMac" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = 000000000000000000000006;
+			productRefGroup = 00000000000000000000000C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000002 /* PureLiveMac */,
+				000000000000000000000003 /* PureLiveMacTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000000000000000000011 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000013 /* Assets.xcassets in Resources */,); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		00000000000000000000000D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000000C8 /* HTTPClient.swift in Sources */,
+				0000000000000000000000C9 /* LibraryStore.swift in Sources */,
+				0000000000000000000000CA /* Models.swift in Sources */,
+				0000000000000000000000CB /* PureLiveMacApp.swift in Sources */,
+				0000000000000000000000CC /* FLVHardwarePlayer.swift in Sources */,
+				0000000000000000000000CD /* PlaybackSession.swift in Sources */,
+				0000000000000000000000CE /* PlayerSurface.swift in Sources */,
+				0000000000000000000000CF /* BilibiliSite.swift in Sources */,
+				0000000000000000000000D0 /* DouyuSite.swift in Sources */,
+				0000000000000000000000D1 /* HuyaSite.swift in Sources */,
+				0000000000000000000000D2 /* LiveSite.swift in Sources */,
+				0000000000000000000000D5 /* DouyinSite.swift in Sources */,
+				0000000000000000000000D3 /* PlayerPage.swift in Sources */,
+				0000000000000000000000D4 /* RootView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		00000000000000000000001F /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000002 /* PureLiveMac */; targetProxy = 000000000000000000000020 /* PBXContainerItemProxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		00000000000000000000001D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		00000000000000000000001E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		000000000000000000000019 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = PureLiveMac/PureLiveMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PureLiveMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.purelive.mac;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		00000000000000000000001A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = PureLiveMac/PureLiveMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PureLiveMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.purelive.mac;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		00000000000000000000001B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.purelive.mac.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PureLiveMac.app/Contents/MacOS/PureLiveMac";
+			};
+			name = Debug;
+		};
+		00000000000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.purelive.mac.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PureLiveMac.app/Contents/MacOS/PureLiveMac";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		000000000000000000000018 /* Build configuration list for PBXProject "PureLiveMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000001D /* Debug */,
+				00000000000000000000001E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000016 /* Build configuration list for PBXNativeTarget "PureLiveMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000019 /* Debug */,
+				00000000000000000000001A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000017 /* Build configuration list for PBXNativeTarget "PureLiveMacTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000001B /* Debug */,
+				00000000000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 000000000000000000000001 /* Project object */;
+}
