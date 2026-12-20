@@ -35,4 +35,8 @@ enum SiteRegistry {
             return lhs.id < rhs.id
         }
     }
+
+    /// Login can refresh cached site state after the account session changes.
+    /// Stream resolving stays in each site; this is only a reset hook.
+    static func resetSessions() {}
 }

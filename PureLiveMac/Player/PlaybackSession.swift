@@ -9,6 +9,8 @@ final class PlaybackSession: ObservableObject {
     @Published var errorText: String?
     @Published var qualityName = ""
     @Published var lineIndex = 0
+    @Published var isPaused = false
+    @Published var volume: Float = 1
 
     let flvPlayer = FLVHardwarePlayer()
     let avPlayer = AVPlayer()
@@ -39,7 +41,27 @@ final class PlaybackSession: ObservableObject {
         playCurrentLine()
     }
 
+    func togglePaused() {
+        setPaused(!isPaused)
+    }
+
+    func setPaused(_ paused: Bool) {
+        isPaused = paused
+        if usesAVPlayer {
+            if paused { avPlayer.pause() } else { avPlayer.play() }
+        } else {
+            flvPlayer.setPaused(paused)
+        }
+    }
+
+    func setVolume(_ value: Float) {
+        volume = min(max(value, 0), 1)
+        avPlayer.volume = volume
+        flvPlayer.setVolume(volume)
+    }
+
     func stop() {
+        isPaused = false
         flvPlayer.stop()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
@@ -71,6 +93,7 @@ final class PlaybackSession: ObservableObject {
             let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
             let item = AVPlayerItem(asset: asset)
             avPlayer.replaceCurrentItem(with: item)
+            avPlayer.volume = volume
             avPlayer.play()
             decoderText = "HLS · VideoToolbox"
             endObserver = NotificationCenter.default.addObserver(
@@ -83,6 +106,7 @@ final class PlaybackSession: ObservableObject {
                 }
             }
         } else {
+            flvPlayer.setVolume(volume)
             flvPlayer.play(url: url, headers: line.headers)
         }
     }

@@ -13,6 +13,8 @@ final class FLVHardwarePlayer: NSObject {
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
     private var started = false
+    private var paused = false
+    private var volume: Float = 1
     private(set) var codecName = "VideoToolbox"
     private(set) var audioReady = false
 
@@ -29,9 +31,11 @@ final class FLVHardwarePlayer: NSObject {
     func play(url: URL, headers: [String: String]) {
         stop()
         started = false
+        paused = false
         videoFormat = nil
         audioFormat = nil
         audioReady = false
+        audioRenderer.volume = volume
         task = Task { [weak self] in
             await self?.read(url: url, headers: headers)
         }
@@ -40,9 +44,21 @@ final class FLVHardwarePlayer: NSObject {
     func stop() {
         task?.cancel()
         task = nil
+        paused = false
         synchronizer.rate = 0
         displayLayer.flushAndRemoveImage()
         audioRenderer.flush()
+    }
+
+    func setPaused(_ paused: Bool) {
+        self.paused = paused
+        guard started else { return }
+        synchronizer.rate = paused ? 0 : 1
+    }
+
+    func setVolume(_ volume: Float) {
+        self.volume = min(max(volume, 0), 1)
+        audioRenderer.volume = self.volume
     }
 
     private func read(url: URL, headers: [String: String]) async {
@@ -164,7 +180,7 @@ final class FLVHardwarePlayer: NSObject {
     private func startIfNeeded(at time: CMTime) {
         guard !started else { return }
         started = true
-        synchronizer.setRate(1, time: time)
+        synchronizer.setRate(paused ? 0 : 1, time: time)
         publishStatus()
     }
 

@@ -27,6 +27,12 @@ final class LibraryStore: ObservableObject {
         save(favorites, key: favoritesKey)
     }
 
+    func refreshFavorite(_ room: LiveRoom) {
+        guard let index = favorites.firstIndex(where: { $0.id == room.id }) else { return }
+        favorites[index] = room
+        save(favorites, key: favoritesKey)
+    }
+
     func remember(_ room: LiveRoom) {
         history.removeAll { $0.id == room.id }
         history.insert(room, at: 0)
