@@ -44,10 +44,10 @@ jobs:
             cp -R "$CONTAINER/." "$OUT/" || true
           fi
           ls -la "$OUT"
-          test -f "$OUT/01-browse.png"
-          test -f "$OUT/02-settings.png"
+          test -f "$OUT/01-sidebar-expanded.png"
+          test -f "$OUT/02-sidebar-collapsed.png"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: orca-compact-real
+          name: orca-rail-real
           path: screenshots/

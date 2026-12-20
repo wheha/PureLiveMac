@@ -29,21 +29,21 @@ struct IconRail: View {
     let onSelect: (RailItem) -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             ForEach(RailItem.allCases) { item in
                 Button {
                     onSelect(item)
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 2) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                         Text(item.title)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 9, weight: .medium))
                     }
                     .foregroundStyle(selection == item ? ChromeTheme.text : ChromeTheme.muted)
-                    .frame(width: 46, height: 44)
+                    .frame(width: 36, height: 36)
                     .background(selection == item ? ChromeTheme.selectedRow : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .help(item.title)
@@ -51,7 +51,7 @@ struct IconRail: View {
             Spacer()
         }
         .padding(.top, 2)
-        .frame(width: 60)
+        .frame(width: 44)
         .background(Color.clear)
     }
 }

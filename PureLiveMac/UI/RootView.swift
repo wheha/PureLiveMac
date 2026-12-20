@@ -19,6 +19,7 @@ struct RootView: View {
     @State private var selectedRoomID: String?
     @State private var liveDetails: [String: LiveRoom] = [:]
     @State private var showSettings = false
+    @State private var platformColumnCollapsed = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -27,6 +28,7 @@ struct RootView: View {
                 selection: $selection,
                 expandedPlatforms: $expandedPlatforms,
                 searchText: $searchText,
+                platformColumnCollapsed: $platformColumnCollapsed,
                 categories: categories,
                 onSelectRail: selectRail,
                 onBrowse: { selectedRoomID = nil },
@@ -312,11 +314,11 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        ScreenshotDemo.capture(named: "01-browse.png")
+        ScreenshotDemo.capture(named: "01-sidebar-expanded.png")
 
-        showSettings = true
+        platformColumnCollapsed = true
         try? await Task.sleep(nanoseconds: 800_000_000)
-        ScreenshotDemo.capture(named: "02-settings.png")
+        ScreenshotDemo.capture(named: "02-sidebar-collapsed.png")
 
         try? await Task.sleep(nanoseconds: 400_000_000)
         NSApp.terminate(nil)
