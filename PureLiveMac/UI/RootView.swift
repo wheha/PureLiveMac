@@ -62,6 +62,7 @@ struct RootView: View {
         }
         .background(WhiteTheme.canvas)
         .background(WindowChromeInstaller())
+        .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(.light)
         .alert("登录", isPresented: $showLoginHint) {
             Button("好", role: .cancel) {}
@@ -79,7 +80,7 @@ struct RootView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Color.clear.frame(width: 72, height: 28)
+            Color.clear.frame(width: 68, height: 28)
             if openedRoom != nil {
                 Button {
                     closeRoom()
@@ -150,9 +151,9 @@ struct RootView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 16)
+        .frame(height: 38)
         .background(WhiteTheme.canvas)
         .background(WindowDragRegion())
     }

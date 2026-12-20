@@ -3,13 +3,13 @@ import SwiftUI
 
 struct WindowChromeInstaller: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { Self.apply(to: view.window) }
+        let view = ChromeAnchorView()
+        view.onWindow = { window in Self.apply(to: window) }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { Self.apply(to: nsView.window) }
+        Self.apply(to: nsView.window)
     }
 
     static func apply(to window: NSWindow?) {
@@ -23,10 +23,22 @@ struct WindowChromeInstaller: NSViewRepresentable {
         window.titlebarSeparatorStyle = .none
         window.toolbar = nil
         window.isOpaque = true
+        if let content = window.contentView {
+            content.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        }
         if ScreenshotDemo.enabled {
             window.setContentSize(NSSize(width: 1280, height: 800))
             window.center()
         }
+    }
+}
+
+private final class ChromeAnchorView: NSView {
+    var onWindow: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindow?(window)
     }
 }
 

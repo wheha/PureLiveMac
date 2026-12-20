@@ -43,7 +43,7 @@ struct IconRail: View {
             }
             Spacer()
         }
-        .padding(.top, 8)
+        .padding(.top, 10)
         .frame(width: 64)
         .background(WhiteTheme.canvas)
         .onDisappear { hoverTask?.cancel() }
