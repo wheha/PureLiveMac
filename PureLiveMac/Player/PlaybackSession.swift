@@ -9,6 +9,9 @@ final class PlaybackSession: ObservableObject {
     @Published var errorText: String?
     @Published var qualityName = ""
     @Published var lineIndex = 0
+    @Published var paused = false
+    @Published var volume: Float = 1
+    @Published var muted = false
 
     let flvPlayer = FLVHardwarePlayer()
     let avPlayer = AVPlayer()
@@ -30,7 +33,24 @@ final class PlaybackSession: ObservableObject {
         qualityName = resolution.appliedQualityName
         lineIndex = 0
         errorText = nil
+        paused = false
         playCurrentLine()
+    }
+
+    func togglePause() {
+        paused.toggle()
+        applyTransport()
+    }
+
+    func setVolume(_ value: Float) {
+        volume = max(0, min(1, value))
+        if volume > 0 { muted = false }
+        applyTransport()
+    }
+
+    func toggleMute() {
+        muted.toggle()
+        applyTransport()
     }
 
     func selectLine(_ index: Int) {
@@ -43,6 +63,7 @@ final class PlaybackSession: ObservableObject {
         flvPlayer.stop()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
+        paused = false
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
@@ -84,6 +105,23 @@ final class PlaybackSession: ObservableObject {
             }
         } else {
             flvPlayer.play(url: url, headers: line.headers)
+        }
+        applyTransport()
+    }
+
+    private func applyTransport() {
+        let audible = muted ? 0 : volume
+        avPlayer.volume = audible
+        avPlayer.isMuted = muted || volume == 0
+        flvPlayer.setVolume(audible)
+        if paused {
+            avPlayer.pause()
+            flvPlayer.setPaused(true)
+        } else if usesAVPlayer {
+            avPlayer.play()
+            flvPlayer.setPaused(false)
+        } else {
+            flvPlayer.setPaused(false)
         }
     }
 

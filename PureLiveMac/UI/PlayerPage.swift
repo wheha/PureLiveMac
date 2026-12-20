@@ -1,89 +1,169 @@
+import AppKit
 import SwiftUI
 
 struct PlayerPage: View {
     let room: LiveRoom
+    var onBack: () -> Void
     @EnvironmentObject private var library: LibraryStore
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var session = PlaybackSession()
     @State private var detail: LiveRoom?
     @State private var qualities: [LiveQuality] = []
     @State private var selectedQuality: LiveQuality?
     @State private var loading = true
     @State private var errorText: String?
+    @State private var showControls = true
+    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(detail?.title ?? room.title).font(.title3.weight(.semibold))
-                    Text("\(detail?.nick ?? room.nick) · \(room.platform.title)")
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(library.isFavorite(detail ?? room) ? "已关注" : "关注") {
-                    library.toggleFavorite(detail ?? room)
-                }
-                Button("关闭") {
-                    session.stop()
-                    dismiss()
+        ZStack(alignment: .bottom) {
+            PlayerSurface(session: session)
+            if loading {
+                ProgressView("正在获取最高画质")
+                    .tint(.white)
+                    .foregroundStyle(.white)
+            } else if let errorText = errorText ?? session.errorText {
+                VStack(spacing: 10) {
+                    Text(errorText)
+                        .foregroundStyle(.white)
+                    Button("重试") { Task { await start() } }
+                    Button("返回选台", action: leave)
                 }
             }
-            .padding(16)
-
-            ZStack {
-                PlayerSurface(session: session)
-                if loading {
-                    ProgressView("正在获取最高画质")
-                } else if let errorText = errorText ?? session.errorText {
-                    Text(errorText).foregroundStyle(.white)
-                }
+            if showControls {
+                controlBar
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
-
-            HStack(spacing: 16) {
-                Picker("画质", selection: qualityBinding) {
-                    ForEach(qualities) { quality in
-                        Text(quality.name).tag(Optional(quality))
-                    }
-                }
-                .frame(width: 220)
-                if session.lines.count > 1 {
-                    Picker("线路", selection: lineBinding) {
-                        ForEach(Array(session.lines.enumerated()), id: \.offset) { index, line in
-                            Text(line.format == .hls ? "线路 \(index + 1) · HLS" : "线路 \(index + 1) · FLV").tag(index)
-                        }
-                    }
-                    .frame(width: 220)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(session.qualityName.isEmpty ? "画质确认中" : "当前画质 \(session.qualityName)")
-                    Text(session.decoderText).foregroundStyle(.secondary)
-                }
-                .font(.caption)
-            }
-            .padding(16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+        .background(WhiteTheme.canvas)
+        .onHover { inside in
+            if inside { revealControls() }
         }
         .task { await start() }
-        .onDisappear { session.stop() }
+        .onDisappear {
+            hideTask?.cancel()
+            session.stop()
+        }
     }
 
-    private var qualityBinding: Binding<LiveQuality?> {
-        Binding(
-            get: { selectedQuality },
-            set: { quality in
-                selectedQuality = quality
-                if let quality { Task { await play(quality) } }
+    private var controlBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                session.togglePause()
+            } label: {
+                Image(systemName: session.paused ? "play.fill" : "pause.fill")
+                    .foregroundStyle(.white)
             }
+            .buttonStyle(.plain)
+
+            Button {
+                session.toggleMute()
+            } label: {
+                Image(systemName: session.muted || session.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            Slider(
+                value: Binding(
+                    get: { Double(session.muted ? 0 : session.volume) },
+                    set: { session.setVolume(Float($0)) }
+                ),
+                in: 0...1
+            )
+            .frame(width: 90)
+            .tint(.white)
+
+            Text("LIVE")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(WhiteTheme.live)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+
+            Text(watchingText)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.9))
+
+            Spacer()
+
+            if !qualities.isEmpty {
+                Menu {
+                    ForEach(qualities) { quality in
+                        Button(quality.name) {
+                            selectedQuality = quality
+                            Task { await play(quality) }
+                        }
+                    }
+                    if session.lines.count > 1 {
+                        Divider()
+                        ForEach(Array(session.lines.enumerated()), id: \.offset) { index, line in
+                            Button(line.format == .hls ? "线路 \(index + 1) · HLS" : "线路 \(index + 1) · FLV") {
+                                session.selectLine(index)
+                            }
+                        }
+                    }
+                } label: {
+                    Text(session.qualityName.isEmpty ? "画质" : session.qualityName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color.white.opacity(0.7), lineWidth: 1)
+                        )
+                }
+                .menuStyle(.borderlessButton)
+            }
+
+            Button {
+                library.toggleFavorite(detail ?? room)
+            } label: {
+                Image(systemName: library.isFavorite(detail ?? room) ? "heart.fill" : "heart")
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                NSApp.keyWindow?.toggleFullScreen(nil)
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
         )
     }
 
-    private var lineBinding: Binding<Int> {
-        Binding(
-            get: { session.lineIndex },
-            set: { session.selectLine($0) }
-        )
+    private var watchingText: String {
+        let raw = detail?.watching ?? room.watching
+        let formatted = WatchingFormat.text(raw)
+        return formatted.isEmpty ? "" : "\(formatted)人正在观看"
+    }
+
+    private func revealControls() {
+        showControls = true
+        hideTask?.cancel()
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            if ScreenshotDemo.enabled { return }
+            showControls = false
+        }
+    }
+
+    private func leave() {
+        session.stop()
+        onBack()
     }
 
     private func start() async {
@@ -106,6 +186,7 @@ struct PlayerPage: View {
             errorText = error.localizedDescription
         }
         loading = false
+        revealControls()
     }
 
     private func play(_ quality: LiveQuality) async {

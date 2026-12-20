@@ -10,7 +10,8 @@ struct PureLiveMacApp: App {
                 .environmentObject(library)
                 .frame(minWidth: 1080, minHeight: 700)
         }
-        .windowStyle(.titleBar)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(replacing: .newItem) {}
         }
