@@ -1,0 +1,54 @@
+name: Chrome UI screenshots
+
+on:
+  push:
+    branches:
+      - cursor/chrome-tab-ui-4c66
+  workflow_dispatch:
+
+jobs:
+  screenshots:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -derivedDataPath DerivedData CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES ENABLE_APP_SANDBOX=NO build
+
+      - name: Launch and capture
+        run: |
+          APP=$(find DerivedData/Build/Products/Debug -name 'PureLiveMac.app' -maxdepth 2 | head -n 1)
+          OUT="$GITHUB_WORKSPACE/screenshots"
+          mkdir -p "$OUT"
+          export PURELIVE_SCREENSHOT_DEMO=1
+          export PURELIVE_SCREENSHOT_DIR="$OUT"
+          "$APP/Contents/MacOS/PureLiveMac" > app.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 90); do
+            if ! kill -0 "$PID" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if kill -0 "$PID" 2>/dev/null; then
+            kill "$PID" || true
+            sleep 1
+          fi
+          echo "---- app.log ----"
+          cat app.log || true
+          echo "---- screenshots ----"
+          ls -la "$OUT" || true
+          CONTAINER="$HOME/Library/Containers/app.purelive.mac/Data/tmp/chrome-ui-real"
+          if [ -d "$CONTAINER" ]; then
+            cp -R "$CONTAINER/." "$OUT/" || true
+          fi
+          ls -la "$OUT"
+          test -f "$OUT/01-browse.png"
+          test -f "$OUT/03-two-room-tabs.png"
+          test -f "$OUT/05-after-close.png"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrome-ui-real
+          path: screenshots/
