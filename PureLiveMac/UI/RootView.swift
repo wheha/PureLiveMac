@@ -43,8 +43,7 @@ struct RootView: View {
     @State private var forcedTooltip: RailItem?
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
+        ZStack(alignment: .top) {
             HStack(spacing: 0) {
                 IconRail(selection: rail, forcedTooltip: forcedTooltip) { item in
                     selectRail(item)
@@ -55,10 +54,13 @@ struct RootView: View {
                 if let room = openedRoom {
                     PlayerPage(room: room, onBack: closeRoom)
                         .environmentObject(library)
+                        .padding(.top, 36)
                 } else {
                     browseContent
+                        .padding(.top, 36)
                 }
             }
+            topBar
         }
         .background(WhiteTheme.canvas)
         .background(WindowChromeInstaller())
@@ -153,8 +155,8 @@ struct RootView: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 16)
-        .frame(height: 38)
-        .background(WhiteTheme.canvas)
+        .frame(height: 36)
+        .background(Color.clear)
         .background(WindowDragRegion())
     }
 
@@ -164,7 +166,7 @@ struct RootView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(WhiteTheme.muted)
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, 40)
                 .padding(.bottom, 6)
             ForEach(LivePlatform.sidebarOrder) { item in
                 Button {
