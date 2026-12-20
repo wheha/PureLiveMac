@@ -1,6 +1,6 @@
 # PureLiveMac
 
-仅面向 macOS 的原生直播客户端。取流逻辑移植自 [liuchuancong/pure_live](https://github.com/liuchuancong/pure_live)，播放默认使用系统硬解。
+仅面向 macOS 的原生直播客户端。取流逻辑移植自 [liuchuancong/pure_live](https://github.com/liuchuancong/pure_live)，播放内核使用应用内的 libmpv。
 
 ## 第一版
 
@@ -10,12 +10,17 @@
 - 进入直播间后默认选择该房间当前可用的最高画质
 - 不提供软解/硬解开关。播放信息只显示实际使用的解码方式
 
-最高画质和硬解可以同时成立：继续请求 Pure Live 使用的最高档和 FLV 线路，再用 macOS 的 VideoToolbox 解码。不会为了迁就系统播放器而改去更低的 HLS 画质。HLS 只作为同一画质的备用线路。
+最高画质和硬解可以同时成立：继续请求 Pure Live 使用的最高档和 FLV/HLS 地址，把同一地址和必要请求头交给 libmpv。直播缓存按低延迟设置，硬解优先 VideoToolbox。不会为了迁就系统播放器而改去更低的 HLS 画质。HLS 的 AVPlayer 只作为 libmpv 失败后的备用路径。本应用不嵌入完整 IINA。
 
 ## 构建
 
+首次构建会通过 Swift Package Manager 下载 [MPVKit](https://github.com/mpvkit/MPVKit) 1.1.1 的预编译库。
+
 ```bash
+xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -resolvePackageDependencies
 xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' build
 ```
+
+许可声明见 `NOTICE` 和 `licenses/`。
 
 直播内容版权归原平台所有。本项目只在本机请求平台接口并播放，不存储直播内容。
