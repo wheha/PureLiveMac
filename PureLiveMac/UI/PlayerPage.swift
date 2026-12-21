@@ -35,9 +35,9 @@ struct PlayerPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 14)
         .background(WhiteTheme.canvas)
         .onHover { inside in
             if inside { revealControls() }
@@ -50,7 +50,7 @@ struct PlayerPage: View {
     }
 
     private var controlBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Button {
                 session.togglePause()
             } label: {
@@ -137,8 +137,8 @@ struct PlayerPage: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
         )

@@ -9,7 +9,7 @@ struct RoomCard: View {
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Button(action: onOpen) {
                 ZStack(alignment: .bottom) {
                     cover
@@ -44,18 +44,19 @@ struct RoomCard: View {
                     }
                     .padding(8)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
 
             HStack(alignment: .top, spacing: 10) {
                 avatar
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(room.title)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(WhiteTheme.text)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .frame(minHeight: 36, alignment: .topLeading)
                     Text(room.nick)
                         .font(.system(size: 12))
                         .foregroundStyle(WhiteTheme.secondary)
@@ -106,7 +107,7 @@ struct RoomCard: View {
                 WhiteTheme.chip
             }
         }
-        .frame(width: 36, height: 36)
+        .frame(width: 32, height: 32)
         .clipShape(Circle())
     }
 

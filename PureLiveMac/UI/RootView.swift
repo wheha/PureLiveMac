@@ -54,10 +54,10 @@ struct RootView: View {
                 if let room = openedRoom {
                     PlayerPage(room: room, onBack: closeRoom)
                         .environmentObject(library)
-                        .padding(.top, 36)
+                        .padding(.top, 44)
                 } else {
                     browseContent
-                        .padding(.top, 36)
+                        .padding(.top, 44)
                 }
             }
             topBar
@@ -81,7 +81,7 @@ struct RootView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Color.clear.frame(width: 68, height: 28)
             if openedRoom != nil {
                 Button {
@@ -129,7 +129,7 @@ struct RootView: View {
                     .help("语音搜索暂未接入")
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .background(WhiteTheme.searchFill)
             .overlay(Capsule().stroke(WhiteTheme.line, lineWidth: 1))
             .clipShape(Capsule())
@@ -222,7 +222,7 @@ struct RootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 16)], spacing: 22) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 236), spacing: 18)], spacing: 24) {
                         ForEach(rooms) { room in
                             RoomCard(room: room, favorite: library.isFavorite(room)) {
                                 open(room)
@@ -231,8 +231,9 @@ struct RootView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
                 }
             }
         }
@@ -258,8 +259,9 @@ struct RootView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 22)
+            .padding(.top, 2)
+            .padding(.bottom, 16)
         }
     }
 
