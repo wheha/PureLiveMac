@@ -253,24 +253,12 @@ struct PlayerPage: View {
 
             Spacer()
 
-            Text(accounts.isLoggedIn(room.platform) ? "已登录" : "未登录")
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.78))
-
             if !qualities.isEmpty {
                 Menu {
                     ForEach(qualities) { quality in
                         Button(quality.name) {
                             selectedQuality = quality
                             Task { await play(quality) }
-                        }
-                    }
-                    if session.lines.count > 1 {
-                        Divider()
-                        ForEach(Array(session.lines.enumerated()), id: \.offset) { index, line in
-                            Button(line.format == .hls ? "线路 \(index + 1) · HLS" : "线路 \(index + 1) · FLV") {
-                                session.selectLine(index)
-                            }
                         }
                     }
                 } label: {
@@ -287,10 +275,6 @@ struct PlayerPage: View {
                 .menuStyle(.borderlessButton)
                 .accessibilityIdentifier("player.quality")
             }
-
-            Text(session.decoderText)
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.78))
 
             Button {
                 library.toggleFavorite(detail ?? room)
