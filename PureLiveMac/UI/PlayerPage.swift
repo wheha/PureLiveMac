@@ -7,6 +7,7 @@ struct PlayerPage: View {
     var onBack: () -> Void
     var onDetail: ((LiveRoom) -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var accounts: AccountStore
     @StateObject private var session = PlaybackSession()
     @State private var detail: LiveRoom?
     @State private var qualities: [LiveQuality] = []
@@ -51,6 +52,11 @@ struct PlayerPage: View {
                 await start()
             } else {
                 sleepPlayback()
+            }
+        }
+        .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
+            if isActive {
+                Task { await start() }
             }
         }
         .onDisappear {

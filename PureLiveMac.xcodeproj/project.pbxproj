@@ -26,11 +26,21 @@
 		0000000000000000000000D8 /* IconRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000078 /* IconRail.swift */; };
 		0000000000000000000000D9 /* RoomCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000079 /* RoomCard.swift */; };
 		0000000000000000000000DA /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* ScreenshotDemo.swift */; };
+		0000000000000000000000E0 /* MPVLivePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* MPVLivePlayer.swift */; };
+		0000000000000000000000E1 /* MetalLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* MetalLayer.swift */; };
+		0000000000000000000000E2 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000E4 /* MPVKit */; };
+		0000000000000000000000E6 /* CookieSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083 /* CookieSupport.swift */; };
+		0000000000000000000000E7 /* AccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AccountStore.swift */; };
+		0000000000000000000000E8 /* BilibiliQRLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000085 /* BilibiliQRLogin.swift */; };
+		0000000000000000000000E9 /* LoginWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000086 /* LoginWebView.swift */; };
+		0000000000000000000000EA /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000087 /* AccountSheet.swift */; };
 		000000000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* Assets.xcassets */; };
 		00000000000000000000012D /* QualitySelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012C /* QualitySelectionTests.swift */; };
 		00000000000000000000012F /* SiteResolveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* SiteResolveTests.swift */; };
 		000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* PlaybackSmokeTests.swift */; };
 		000000000000000000000133 /* AudioTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* AudioTimingTests.swift */; };
+		000000000000000000000136 /* MPVPlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082 /* MPVPlaybackTests.swift */; };
+		000000000000000000000137 /* LoginQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000089 /* LoginQualityTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +75,15 @@
 		000000000000000000000078 /* IconRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconRail.swift; sourceTree = "<group>"; };
 		000000000000000000000079 /* RoomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCard.swift; sourceTree = "<group>"; };
 		00000000000000000000007A /* ScreenshotDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDemo.swift; sourceTree = "<group>"; };
+		000000000000000000000080 /* MPVLivePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MPVLivePlayer.swift; sourceTree = "<group>"; };
+		000000000000000000000081 /* MetalLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalLayer.swift; sourceTree = "<group>"; };
+		000000000000000000000082 /* MPVPlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MPVPlaybackTests.swift; sourceTree = "<group>"; };
+		000000000000000000000083 /* CookieSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CookieSupport.swift; sourceTree = "<group>"; };
+		000000000000000000000084 /* AccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountStore.swift; sourceTree = "<group>"; };
+		000000000000000000000085 /* BilibiliQRLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliQRLogin.swift; sourceTree = "<group>"; };
+		000000000000000000000086 /* LoginWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginWebView.swift; sourceTree = "<group>"; };
+		000000000000000000000087 /* AccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSheet.swift; sourceTree = "<group>"; };
+		000000000000000000000089 /* LoginQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginQualityTests.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		000000000000000000000015 /* PureLiveMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PureLiveMac.entitlements; sourceTree = "<group>"; };
@@ -75,7 +94,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		00000000000000000000000F /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000F /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000E2 /* MPVKit in Frameworks */,); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000010 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
@@ -105,6 +124,7 @@
 				000000000000000000000065 /* LibraryStore.swift */,
 				000000000000000000000066 /* Models.swift */,
 				000000000000000000000067 /* PureLiveMacApp.swift */,
+				000000000000000000000088 /* Account */,
 				000000000000000000000008 /* Sites */,
 				000000000000000000000009 /* Player */,
 				00000000000000000000000A /* UI */,
@@ -131,6 +151,8 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000068 /* FLVHardwarePlayer.swift */,
+				000000000000000000000080 /* MPVLivePlayer.swift */,
+				000000000000000000000081 /* MetalLayer.swift */,
 				000000000000000000000069 /* PlaybackSession.swift */,
 				00000000000000000000006A /* PlayerSurface.swift */,
 			);
@@ -147,8 +169,20 @@
 				00000000000000000000007A /* ScreenshotDemo.swift */,
 				000000000000000000000076 /* WhiteTheme.swift */,
 				000000000000000000000077 /* WindowChrome.swift */,
+				000000000000000000000086 /* LoginWebView.swift */,
+				000000000000000000000087 /* AccountSheet.swift */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		000000000000000000000088 /* Account */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000083 /* CookieSupport.swift */,
+				000000000000000000000084 /* AccountStore.swift */,
+				000000000000000000000085 /* BilibiliQRLogin.swift */,
+			);
+			path = Account;
 			sourceTree = "<group>";
 		};
 		00000000000000000000000B /* PureLiveMacTests */ = {
@@ -158,6 +192,8 @@
 				00000000000000000000012E /* SiteResolveTests.swift */,
 				000000000000000000000130 /* PlaybackSmokeTests.swift */,
 				000000000000000000000132 /* AudioTimingTests.swift */,
+				000000000000000000000082 /* MPVPlaybackTests.swift */,
+				000000000000000000000089 /* LoginQualityTests.swift */,
 			);
 			path = PureLiveMacTests;
 			sourceTree = "<group>";
@@ -172,10 +208,14 @@
 				00000000000000000000000D /* Sources */,
 				00000000000000000000000F /* Frameworks */,
 				000000000000000000000011 /* Resources */,
+				0000000000000000000000E5 /* Copy License Notices */,
 			);
 			buildRules = ();
 			dependencies = ();
 			name = PureLiveMac;
+			packageProductDependencies = (
+				0000000000000000000000E4 /* MPVKit */,
+			);
 			productName = PureLiveMac;
 			productReference = 000000000000000000000004 /* PureLiveMac.app */;
 			productType = "com.apple.product-type.application";
@@ -215,6 +255,9 @@
 				Base,
 			);
 			mainGroup = 000000000000000000000006;
+			packageReferences = (
+				0000000000000000000000E3 /* XCRemoteSwiftPackageReference "MPVKit" */,
+			);
 			productRefGroup = 00000000000000000000000C /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -224,6 +267,34 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		0000000000000000000000E5 /* Copy License Notices */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/NOTICE",
+				"$(SRCROOT)/LICENSE",
+				"$(SRCROOT)/licenses/LGPL-3.0.txt",
+				"$(SRCROOT)/licenses/GPL-3.0.txt",
+				"$(SRCROOT)/licenses/README.md",
+			);
+			name = "Copy License Notices";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/NOTICE",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"${DEST}/licenses\"\ncp \"${SRCROOT}/NOTICE\" \"${SRCROOT}/LICENSE\" \"${DEST}/\"\ncp \"${SRCROOT}/licenses/\"* \"${DEST}/licenses/\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXResourcesBuildPhase section */
 		000000000000000000000011 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000013 /* Assets.xcassets in Resources */,); runOnlyForDeploymentPostprocessing = 0; };
@@ -241,6 +312,8 @@
 				0000000000000000000000CC /* FLVHardwarePlayer.swift in Sources */,
 				0000000000000000000000CD /* PlaybackSession.swift in Sources */,
 				0000000000000000000000CE /* PlayerSurface.swift in Sources */,
+				0000000000000000000000E0 /* MPVLivePlayer.swift in Sources */,
+				0000000000000000000000E1 /* MetalLayer.swift in Sources */,
 				0000000000000000000000CF /* BilibiliSite.swift in Sources */,
 				0000000000000000000000D0 /* DouyuSite.swift in Sources */,
 				0000000000000000000000D1 /* HuyaSite.swift in Sources */,
@@ -253,10 +326,15 @@
 				0000000000000000000000D8 /* IconRail.swift in Sources */,
 				0000000000000000000000D9 /* RoomCard.swift in Sources */,
 				0000000000000000000000DA /* ScreenshotDemo.swift in Sources */,
+				0000000000000000000000E6 /* CookieSupport.swift in Sources */,
+				0000000000000000000000E7 /* AccountStore.swift in Sources */,
+				0000000000000000000000E8 /* BilibiliQRLogin.swift in Sources */,
+				0000000000000000000000E9 /* LoginWebView.swift in Sources */,
+				0000000000000000000000EA /* AccountSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000136 /* MPVPlaybackTests.swift in Sources */, 000000000000000000000137 /* LoginQualityTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -373,6 +451,25 @@
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		0000000000000000000000E3 /* XCRemoteSwiftPackageReference "MPVKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.1.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0000000000000000000000E4 /* MPVKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0000000000000000000000E3 /* XCRemoteSwiftPackageReference "MPVKit" */;
+			productName = MPVKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCConfigurationList section */
 		000000000000000000000018 /* Build configuration list for PBXProject "PureLiveMac" */ = {

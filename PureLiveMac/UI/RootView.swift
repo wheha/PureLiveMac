@@ -28,6 +28,7 @@ enum CategoryChip: Hashable, Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var accounts: AccountStore
     @State private var rail: RailItem = .home
     @State private var platform: LivePlatform = .bilibili
     @State private var chip: CategoryChip = .recommend
@@ -40,7 +41,7 @@ struct RootView: View {
     @State private var openedRooms: [LiveRoom] = []
     @State private var selectedRoomID: String?
     @State private var showSidebar = true
-    @State private var showLoginHint = false
+    @State private var showAccounts = false
     @State private var forcedTooltip: RailItem?
 
     var body: some View {
@@ -64,10 +65,10 @@ struct RootView: View {
         .background(WindowChromeInstaller())
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(.light)
-        .alert("登录", isPresented: $showLoginHint) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("这一版还没有接入平台登录，未登录也可以看直播。")
+        .sheet(isPresented: $showAccounts) {
+            AccountSheet()
+                .environmentObject(accounts)
+                .preferredColorScheme(.light)
         }
         .task { await loadCategories() }
         .task(id: reloadKey) { await reload() }
@@ -79,6 +80,11 @@ struct RootView: View {
     }
 
     private var watching: Bool { selectedRoomID != nil }
+
+    private var loginButtonTitle: String {
+        let loggedIn = LivePlatform.allCases.filter { accounts.isLoggedIn($0) }.count
+        return loggedIn == 0 ? "登录" : "已登录 \(loggedIn)"
+    }
 
     private var content: some View {
         ZStack {
@@ -98,6 +104,7 @@ struct RootView: View {
                     }
                 )
                 .environmentObject(library)
+                .environmentObject(accounts)
                 .opacity(selectedRoomID == room.id ? 1 : 0)
                 .allowsHitTesting(selectedRoomID == room.id)
             }
@@ -141,11 +148,11 @@ struct RootView: View {
             Spacer()
 
             Button {
-                showLoginHint = true
+                showAccounts = true
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "person.crop.circle")
-                    Text("登录")
+                    Text(loginButtonTitle)
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(WhiteTheme.loginText)
@@ -491,16 +498,17 @@ struct RootView: View {
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         ScreenshotDemo.capture(named: "01-browse.png")
         try? await Task.sleep(nanoseconds: 400_000_000)
-        forcedTooltip = .favorites
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        ScreenshotDemo.capture(named: "03-hover-tooltip.png")
-        forcedTooltip = nil
-        try? await Task.sleep(nanoseconds: 300_000_000)
         if let first {
             selectRoom(first)
         }
         try? await Task.sleep(nanoseconds: 14_000_000_000)
         ScreenshotDemo.capture(named: "02-watch.png")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        returnToBrowse()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        showAccounts = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        ScreenshotDemo.capture(named: "03-login.png")
         try? await Task.sleep(nanoseconds: 600_000_000)
         NSApp.terminate(nil)
     }

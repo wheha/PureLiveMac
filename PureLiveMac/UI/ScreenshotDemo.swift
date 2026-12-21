@@ -8,7 +8,9 @@ enum ScreenshotDemo {
 
     @MainActor
     static func capture(named name: String) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
+        let window = NSApp.keyWindow
+            ?? NSApp.windows.last(where: { $0.isVisible && $0.contentView != nil })
+        guard let window else { return }
         window.displayIfNeeded()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

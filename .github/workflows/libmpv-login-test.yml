@@ -1,0 +1,76 @@
+name: Libmpv login test build
+
+on:
+  push:
+    branches:
+      - cursor/white-ui-libmpv-login-4a0d
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  screenshots:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve packages
+        run: xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -resolvePackageDependencies
+
+      - name: Build
+        run: xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -derivedDataPath DerivedData CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES ENABLE_APP_SANDBOX=NO build
+
+      - name: Package app
+        run: |
+          APP=$(find DerivedData/Build/Products/Debug -name 'PureLiveMac.app' -maxdepth 2 | head -n 1)
+          test -d "$APP"
+          ditto -c -k --keepParent "$APP" "$GITHUB_WORKSPACE/PureLiveMac.app.zip"
+          ls -la "$GITHUB_WORKSPACE/PureLiveMac.app.zip"
+          unzip -l "$GITHUB_WORKSPACE/PureLiveMac.app.zip" | head -n 40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PureLiveMac-app
+          path: PureLiveMac.app.zip
+
+      - name: Launch and capture
+        run: |
+          APP=$(find DerivedData/Build/Products/Debug -name 'PureLiveMac.app' -maxdepth 2 | head -n 1)
+          OUT="$GITHUB_WORKSPACE/screenshots"
+          mkdir -p "$OUT"
+          export PURELIVE_SCREENSHOT_DEMO=1
+          export PURELIVE_SCREENSHOT_DIR="$OUT"
+          "$APP/Contents/MacOS/PureLiveMac" > app.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 180); do
+            if ! kill -0 "$PID" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if kill -0 "$PID" 2>/dev/null; then
+            kill "$PID" || true
+            sleep 1
+          fi
+          echo "---- app.log ----"
+          cat app.log || true
+          echo "---- screenshots ----"
+          ls -la "$OUT" || true
+          CONTAINER="$HOME/Library/Containers/app.purelive.mac/Data/tmp/white-ui-real"
+          if [ -d "$CONTAINER" ]; then
+            cp -R "$CONTAINER/." "$OUT/" || true
+          fi
+          ls -la "$OUT"
+          test -f "$OUT/01-browse.png"
+          test -f "$OUT/02-watch.png"
+          test -f "$OUT/03-login.png"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-login-test
+          path: screenshots/
+
+      - name: Test
+        run: xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -derivedDataPath DerivedData CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES ENABLE_APP_SANDBOX=NO test
