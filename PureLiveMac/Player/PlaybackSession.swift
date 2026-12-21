@@ -9,12 +9,17 @@ final class PlaybackSession: ObservableObject {
     @Published var errorText: String?
     @Published var qualityName = ""
     @Published var lineIndex = 0
+    @Published var firstFrameMilliseconds: Int?
+    @Published var droppedFrames = 0
+    @Published var totalFrames = 0
 
     let flvPlayer = FLVHardwarePlayer()
     let avPlayer = AVPlayer()
 
     private(set) var lines: [PlayLine] = []
     private var endObserver: NSObjectProtocol?
+    private var metricsObserver: NSKeyValueObservation?
+    private var playStartedAt: Date?
 
     init() {
         flvPlayer.onStatus = { [weak self] text in
@@ -22,6 +27,11 @@ final class PlaybackSession: ObservableObject {
         }
         flvPlayer.onFailure = { [weak self] message in
             self?.failOver(message)
+        }
+        flvPlayer.onMetrics = { [weak self] first, dropped, total in
+            self?.firstFrameMilliseconds = first
+            self?.droppedFrames = dropped
+            self?.totalFrames = total
         }
     }
 
@@ -47,6 +57,8 @@ final class PlaybackSession: ObservableObject {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
+        metricsObserver = nil
+        playStartedAt = nil
     }
 
     var usesAVPlayer: Bool {
@@ -63,6 +75,10 @@ final class PlaybackSession: ObservableObject {
         let line = lines[lineIndex]
         statusText = line.format == .hls ? "系统播放器" : "FLV 硬解"
         decoderText = "正在打开"
+        firstFrameMilliseconds = nil
+        droppedFrames = 0
+        totalFrames = 0
+        playStartedAt = Date()
         guard let url = URL(string: line.url) else {
             failOver("播放地址无效")
             return
@@ -71,8 +87,14 @@ final class PlaybackSession: ObservableObject {
             let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
             let item = AVPlayerItem(asset: asset)
             avPlayer.replaceCurrentItem(with: item)
+            avPlayer.automaticallyWaitsToMinimizeStalling = true
             avPlayer.play()
             decoderText = "HLS · VideoToolbox"
+            metricsObserver = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] item, _ in
+                Task { @MainActor in
+                    self?.noteHLSMetrics(item)
+                }
+            }
             endObserver = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemFailedToPlayToEndTime,
                 object: item,
@@ -84,6 +106,16 @@ final class PlaybackSession: ObservableObject {
             }
         } else {
             flvPlayer.play(url: url, headers: line.headers)
+        }
+    }
+
+    private func noteHLSMetrics(_ item: AVPlayerItem) {
+        if firstFrameMilliseconds == nil, item.status == .readyToPlay, let playStartedAt {
+            firstFrameMilliseconds = Int(Date().timeIntervalSince(playStartedAt) * 1000)
+        }
+        if let event = item.accessLog()?.events.last {
+            droppedFrames = Int(event.numberOfDroppedVideoFrames)
+            totalFrames = droppedFrames
         }
     }
 

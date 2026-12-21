@@ -9,22 +9,38 @@ final class FLVHardwarePlayer: NSObject {
     let displayLayer = AVSampleBufferDisplayLayer()
     private let audioRenderer = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private let mediaQueue = DispatchQueue(label: "app.purelive.mac.media")
     private var task: Task<Void, Never>?
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
     private var audioClock = AACSampleClock(sampleRate: 48_000, framesPerPacket: 1_024)
     private var started = false
+    private var videoPending: [CMSampleBuffer] = []
+    private var audioPending: [CMSampleBuffer] = []
+    private var videoRequesting = false
+    private var audioRequesting = false
+    private var lastVideoPTS: CMTime?
+    private var playStartedAt: Date?
+    private var firstVideoAt: Date?
+    private var sawVideoKeyframe = false
+    private var sawAudioSample = false
+    private var clockStartTime: CMTime?
+    private var metricsTimer: DispatchSourceTimer?
     private(set) var codecName = "VideoToolbox"
     private(set) var audioReady = false
     private(set) var audioSampleRate = 0
+    private(set) var firstFrameMilliseconds: Int?
+    private(set) var droppedFrames = 0
+    private(set) var totalFrames = 0
 
     var onStatus: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onMetrics: ((Int?, Int, Int) -> Void)?
 
     override init() {
         super.init()
         displayLayer.videoGravity = .resizeAspect
-        synchronizer.addRenderer(displayLayer)
+        synchronizer.addRenderer(displayLayer.sampleBufferRenderer)
         synchronizer.addRenderer(audioRenderer)
     }
 
@@ -36,6 +52,16 @@ final class FLVHardwarePlayer: NSObject {
         audioClock.reset()
         audioReady = false
         audioSampleRate = 0
+        lastVideoPTS = nil
+        playStartedAt = Date()
+        firstVideoAt = nil
+        sawVideoKeyframe = false
+        sawAudioSample = false
+        clockStartTime = nil
+        firstFrameMilliseconds = nil
+        droppedFrames = 0
+        totalFrames = 0
+        startMetricsTimer()
         task = Task { [weak self] in
             await self?.read(url: url, headers: headers)
         }
@@ -44,11 +70,30 @@ final class FLVHardwarePlayer: NSObject {
     func stop() {
         task?.cancel()
         task = nil
+        metricsTimer?.cancel()
+        metricsTimer = nil
+        mediaQueue.sync {
+            videoPending.removeAll()
+            audioPending.removeAll()
+            if videoRequesting {
+                displayLayer.sampleBufferRenderer.stopRequestingMediaData()
+                videoRequesting = false
+            }
+            if audioRequesting {
+                audioRenderer.stopRequestingMediaData()
+                audioRequesting = false
+            }
+        }
         synchronizer.rate = 0
+        displayLayer.sampleBufferRenderer.flush()
         displayLayer.flushAndRemoveImage()
         audioRenderer.flush()
         audioClock.reset()
         started = false
+        lastVideoPTS = nil
+        playStartedAt = nil
+        firstVideoAt = nil
+        clockStartTime = nil
     }
 
     private func read(url: URL, headers: [String: String]) async {
@@ -124,7 +169,7 @@ final class FLVHardwarePlayer: NSObject {
                 publishStatus()
             } else if packetType == 1, let videoFormat {
                 let pts = CMTime(value: CMTimeValue(tag.timestamp + signed24(composition)), timescale: 1000)
-                try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
+                try enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
             }
         } else if codec == 12 {
             if packetType == 0 {
@@ -133,7 +178,7 @@ final class FLVHardwarePlayer: NSObject {
                 publishStatus()
             } else if packetType == 1, let videoFormat {
                 let pts = CMTime(value: CMTimeValue(tag.timestamp + signed24(composition)), timescale: 1000)
-                try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
+                try enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
             }
         }
     }
@@ -156,80 +201,170 @@ final class FLVHardwarePlayer: NSObject {
             guard !body.isEmpty else { return }
             let containerPTS = CMTime(value: CMTimeValue(tag.timestamp), timescale: 1000)
             let pts = audioClock.presentationTime(containerPTS: containerPTS)
-            try await enqueueAudio(body, format: audioFormat, pts: pts)
+            try enqueueAudio(body, format: audioFormat, pts: pts)
             audioClock.advance()
             audioReady = audioRenderer.status != .failed
         }
     }
 
-    private func enqueueVideo(_ data: Data, format: CMVideoFormatDescription, pts: CMTime, keyframe: Bool) async throws {
-        let sample = try sampleBuffer(data, format: format, pts: pts, duration: CMTime(value: 1, timescale: 30), keyframe: keyframe)
-        await waitUntilReady { self.displayLayer.isReadyForMoreMediaData }
-        displayLayer.enqueue(sample)
-        startIfNeeded(at: pts)
-    }
-
-    private func enqueueAudio(_ data: Data, format: CMAudioFormatDescription, pts: CMTime) async throws {
-        let duration = CMTime(value: CMTimeValue(audioClock.framesPerPacket), timescale: CMTimeScale(audioClock.sampleRate))
-        let sample = try sampleBuffer(data, format: format, pts: pts, duration: duration, keyframe: true)
-        await waitUntilReady { self.audioRenderer.isReadyForMoreMediaData }
-        audioRenderer.enqueue(sample)
-        startIfNeeded(at: pts)
-    }
-
-    private func waitUntilReady(_ isReady: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(1.5)
-        while !isReady(), Date() < deadline, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 4_000_000)
+    private func enqueueVideo(_ data: Data, format: CMVideoFormatDescription, pts: CMTime, keyframe: Bool) throws {
+        let duration = videoDuration(for: pts)
+        let sample = try sampleBuffer(data, format: format, pts: pts, duration: duration, keyframe: keyframe, displayImmediately: keyframe && !sawVideoKeyframe)
+        mediaQueue.async { [weak self] in
+            guard let self else { return }
+            self.videoPending.append(sample)
+            if keyframe { self.sawVideoKeyframe = true }
+            self.pumpVideo()
         }
     }
 
-    private func startIfNeeded(at time: CMTime) {
-        guard !started else { return }
+    private func enqueueAudio(_ data: Data, format: CMAudioFormatDescription, pts: CMTime) throws {
+        let duration = CMTime(value: CMTimeValue(audioClock.framesPerPacket), timescale: CMTimeScale(audioClock.sampleRate))
+        let sample = try sampleBuffer(data, format: format, pts: pts, duration: duration, keyframe: true, displayImmediately: false)
+        mediaQueue.async { [weak self] in
+            guard let self else { return }
+            self.audioPending.append(sample)
+            self.sawAudioSample = true
+            self.pumpAudio()
+        }
+    }
+
+    private func videoDuration(for pts: CMTime) -> CMTime {
+        defer { lastVideoPTS = pts }
+        guard let lastVideoPTS else { return CMTime(value: 1, timescale: 30) }
+        let delta = CMTimeSubtract(pts, lastVideoPTS)
+        let seconds = CMTimeGetSeconds(delta)
+        if seconds > 0.001, seconds < 0.2 {
+            return delta
+        }
+        return CMTime(value: 1, timescale: 30)
+    }
+
+    private func pumpVideo() {
+        let renderer = displayLayer.sampleBufferRenderer
+        if renderer.isReadyForMoreMediaData {
+            drainVideo()
+            return
+        }
+        guard !videoRequesting else { return }
+        videoRequesting = true
+        renderer.requestMediaDataWhenReady(on: mediaQueue) { [weak self] in
+            self?.drainVideo()
+        }
+    }
+
+    private func drainVideo() {
+        let renderer = displayLayer.sampleBufferRenderer
+        while renderer.isReadyForMoreMediaData, !videoPending.isEmpty {
+            let sample = videoPending.removeFirst()
+            renderer.enqueue(sample)
+            noteFirstFrameIfNeeded()
+            rememberClockStart(sample.presentationTimeStamp)
+            startIfNeeded()
+        }
+        if videoPending.isEmpty, videoRequesting {
+            renderer.stopRequestingMediaData()
+            videoRequesting = false
+        }
+    }
+
+    private func pumpAudio() {
+        if audioRenderer.isReadyForMoreMediaData {
+            drainAudio()
+            return
+        }
+        guard !audioRequesting else { return }
+        audioRequesting = true
+        audioRenderer.requestMediaDataWhenReady(on: mediaQueue) { [weak self] in
+            self?.drainAudio()
+        }
+    }
+
+    private func drainAudio() {
+        while audioRenderer.isReadyForMoreMediaData, !audioPending.isEmpty {
+            let sample = audioPending.removeFirst()
+            audioRenderer.enqueue(sample)
+            rememberClockStart(sample.presentationTimeStamp)
+            startIfNeeded()
+        }
+        if audioPending.isEmpty, audioRequesting {
+            audioRenderer.stopRequestingMediaData()
+            audioRequesting = false
+        }
+    }
+
+    private func rememberClockStart(_ time: CMTime) {
+        guard clockStartTime == nil, time.isValid, !time.isIndefinite else { return }
+        clockStartTime = time
+    }
+
+    private func startIfNeeded() {
+        guard !started, playStartedAt != nil, let clockStartTime else { return }
+        guard sawVideoKeyframe else { return }
+        if !sawAudioSample, let firstVideoAt, Date().timeIntervalSince(firstVideoAt) < 0.35 {
+            mediaQueue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.startIfNeeded()
+            }
+            return
+        }
         started = true
-        synchronizer.setRate(1, time: time)
+        synchronizer.setRate(1, time: clockStartTime)
         publishStatus()
     }
 
-    private func decodeLabel(codec: String, format: CMVideoFormatDescription?) -> String {
-        guard let format, hardwareDecodeAvailable(for: format) else {
-            return "\(codec) · 软件解码"
-        }
-        return "\(codec) · VideoToolbox"
+    private func noteFirstFrameIfNeeded() {
+        guard firstFrameMilliseconds == nil, let playStartedAt else { return }
+        if firstVideoAt == nil { firstVideoAt = Date() }
+        firstFrameMilliseconds = Int(Date().timeIntervalSince(playStartedAt) * 1000)
+        publishMetrics()
     }
 
-    private func hardwareDecodeAvailable(for format: CMVideoFormatDescription) -> Bool {
-        var session: VTDecompressionSession?
-        let status = VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            formatDescription: format,
-            decoderSpecification: nil,
-            imageBufferAttributes: nil,
-            outputCallback: nil,
-            decompressionSessionOut: &session
-        )
-        guard status == noErr, let session else { return false }
-        defer { VTDecompressionSessionInvalidate(session) }
-        var property: Unmanaged<CFTypeRef>?
-        let copied = withUnsafeMutablePointer(to: &property) { pointer in
-            VTSessionCopyProperty(
-                session,
-                key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-                allocator: kCFAllocatorDefault,
-                valueOut: UnsafeMutableRawPointer(pointer)
-            )
+    private func startMetricsTimer() {
+        metricsTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: mediaQueue)
+        timer.schedule(deadline: .now() + 1, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            self?.refreshMetrics()
         }
-        guard copied == noErr, let property else { return true }
-        let value = property.takeRetainedValue()
-        if let flag = value as? Bool { return flag }
-        if let number = value as? NSNumber { return number.boolValue }
-        return true
+        metricsTimer = timer
+        timer.resume()
+    }
+
+    private func refreshMetrics() {
+        guard #available(macOS 14.4, *) else { return }
+        displayLayer.sampleBufferRenderer.loadVideoPerformanceMetrics { [weak self] metrics in
+            guard let self, let metrics else { return }
+            self.mediaQueue.async {
+                self.droppedFrames = metrics.numberOfDroppedFrames
+                self.totalFrames = metrics.totalNumberOfFrames
+                self.publishMetrics()
+            }
+        }
+    }
+
+    private func decodeLabel(codec: String, format: CMVideoFormatDescription?) -> String {
+        let codecType: CMVideoCodecType = codec == "HEVC" ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
+        if VTIsHardwareDecodeSupported(codecType) {
+            return "\(codec) · VideoToolbox"
+        }
+        _ = format
+        return "\(codec) · 软件解码"
     }
 
     private func publishStatus() {
         let text = codecName
         DispatchQueue.main.async { [weak self] in
             self?.onStatus?(text)
+        }
+        publishMetrics()
+    }
+
+    private func publishMetrics() {
+        let first = firstFrameMilliseconds
+        let dropped = droppedFrames
+        let total = totalFrames
+        DispatchQueue.main.async { [weak self] in
+            self?.onMetrics?(first, dropped, total)
         }
     }
 
@@ -239,27 +374,8 @@ final class FLVHardwarePlayer: NSObject {
         }
     }
 
-    private func sampleBuffer(_ data: Data, format: CMFormatDescription, pts: CMTime, duration: CMTime, keyframe: Bool) throws -> CMSampleBuffer {
-        var block: CMBlockBuffer?
-        let status = data.withUnsafeBytes { raw -> OSStatus in
-            CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: nil,
-                blockLength: data.count,
-                blockAllocator: kCFAllocatorDefault,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: data.count,
-                flags: 0,
-                blockBufferOut: &block
-            )
-        }
-        guard status == kCMBlockBufferNoErr, let block else { throw SiteError.message("无法创建媒体缓冲") }
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            let replace = CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count)
-            guard replace == kCMBlockBufferNoErr else { throw SiteError.message("无法写入媒体缓冲") }
-        }
+    private func sampleBuffer(_ data: Data, format: CMFormatDescription, pts: CMTime, duration: CMTime, keyframe: Bool, displayImmediately: Bool) throws -> CMSampleBuffer {
+        let block = try makeBlockBuffer(data)
         var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
         var sampleSize = data.count
         var sample: CMSampleBuffer?
@@ -293,11 +409,49 @@ final class FLVHardwarePlayer: NSObject {
             )
         }
         guard sampleStatus == noErr, let sample else { throw SiteError.message("无法创建解码样本") }
-        if !keyframe, let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            if !keyframe {
+                CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            }
+            if displayImmediately {
+                CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            }
         }
         return sample
+    }
+
+    private func makeBlockBuffer(_ data: Data) throws -> CMBlockBuffer {
+        let payload = SamplePayload(data)
+        var source = CMBlockBufferCustomBlockSource(
+            version: kCMBlockBufferCustomBlockSourceVersion,
+            AllocateBlock: nil,
+            FreeBlock: { refCon, _, _ in
+                guard let refCon else { return }
+                Unmanaged<SamplePayload>.fromOpaque(refCon).release()
+            },
+            refCon: Unmanaged.passRetained(payload).toOpaque()
+        )
+        var block: CMBlockBuffer?
+        let status = payload.data.withUnsafeBytes { raw -> OSStatus in
+            guard let base = raw.baseAddress else { return -1 }
+            return CMBlockBufferCreateWithMemoryBlock(
+                allocator: kCFAllocatorDefault,
+                memoryBlock: UnsafeMutableRawPointer(mutating: base),
+                blockLength: data.count,
+                blockAllocator: kCFAllocatorNull,
+                customBlockSource: &source,
+                offsetToData: 0,
+                dataLength: data.count,
+                flags: 0,
+                blockBufferOut: &block
+            )
+        }
+        guard status == kCMBlockBufferNoErr, let block else {
+            Unmanaged.passUnretained(payload).release()
+            throw SiteError.message("无法创建媒体缓冲")
+        }
+        return block
     }
 
     private func avcFormat(_ record: Data) throws -> CMVideoFormatDescription {
@@ -586,6 +740,11 @@ private struct BitReader {
             bitOffset += 8 - remainder
         }
     }
+}
+
+private final class SamplePayload {
+    let data: Data
+    init(_ data: Data) { self.data = data }
 }
 
 private struct FLVTag {

@@ -92,8 +92,10 @@ struct RootView: View {
             AccountSheet()
                 .environmentObject(accounts)
         }
-        .task { await loadCategories() }
-        .task(id: selection) { await reload() }
+        .task(id: selection) {
+            await loadCategoriesIfNeeded()
+            await reload()
+        }
     }
 
     private var accountSummary: String {
@@ -110,10 +112,15 @@ struct RootView: View {
         }
     }
 
-    private func loadCategories() async {
-        for platform in LivePlatform.allCases {
-            categories[platform] = (try? await SiteRegistry.site(for: platform).categories()) ?? []
+    private func loadCategoriesIfNeeded() async {
+        let platform: LivePlatform?
+        switch selection {
+        case .recommend(let value): platform = value
+        case .area(let area): platform = area.platform
+        case .favorites, .history: platform = nil
         }
+        guard let platform, categories[platform] == nil else { return }
+        categories[platform] = (try? await SiteRegistry.site(for: platform).categories()) ?? []
     }
 
     private func reload() async {

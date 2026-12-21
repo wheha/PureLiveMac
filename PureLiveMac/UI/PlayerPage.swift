@@ -64,6 +64,7 @@ struct PlayerPage: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(session.qualityName.isEmpty ? "画质确认中" : "当前画质 \(session.qualityName)")
                     Text(session.decoderText).foregroundStyle(.secondary)
+                    Text(metricsText).foregroundStyle(.secondary)
                 }
                 .font(.caption)
             }
@@ -74,6 +75,11 @@ struct PlayerPage: View {
             Task { await start() }
         }
         .onDisappear { session.stop() }
+    }
+
+    private var metricsText: String {
+        let first = session.firstFrameMilliseconds.map { "首帧 \($0) ms" } ?? "首帧计时中"
+        return "\(first) · 丢帧 \(session.droppedFrames)/\(session.totalFrames)"
     }
 
     private var qualityBinding: Binding<LiveQuality?> {
