@@ -40,13 +40,13 @@ final class PlaybackSession: ObservableObject {
         }
     }
 
-    func play(resolution: PlayResolution) {
+    func play(resolution: PlayResolution, reopen: Bool = false) {
         lines = resolution.lines
         qualityName = resolution.appliedQualityName
         lineIndex = preferredStartIndex()
         errorText = nil
         paused = false
-        playCurrentLine()
+        playCurrentLine(keepPicture: reopen)
     }
 
     func togglePause() {
@@ -71,13 +71,15 @@ final class PlaybackSession: ObservableObject {
         playCurrentLine()
     }
 
-    func stop() {
+    func stop(keepPicture: Bool = false) {
         playGeneration += 1
         readyWatch?.cancel()
         readyWatch = nil
-        flvPlayer.stop()
+        flvPlayer.stop(removingDisplayedImage: !keepPicture)
         avPlayerStorage?.pause()
-        avPlayerStorage?.replaceCurrentItem(with: nil)
+        if !keepPicture {
+            avPlayerStorage?.replaceCurrentItem(with: nil)
+        }
         usesAVPlayer = false
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
@@ -94,8 +96,8 @@ final class PlaybackSession: ObservableObject {
         decoderText = "停止解码"
     }
 
-    private func playCurrentLine() {
-        stop()
+    private func playCurrentLine(keepPicture: Bool = false) {
+        stop(keepPicture: keepPicture)
         guard lines.indices.contains(lineIndex) else {
             errorText = "没有可播放线路"
             return
@@ -111,7 +113,7 @@ final class PlaybackSession: ObservableObject {
         if Self.isHLS(line) {
             playHLS(line, url: url)
         } else {
-            playFLV(line, url: url)
+            playFLV(line, url: url, keepPicture: keepPicture)
         }
     }
 
@@ -145,7 +147,7 @@ final class PlaybackSession: ObservableObject {
         if usesAVPlayer, !triedFLV, let flvIndex = lines.firstIndex(where: { Self.isFLV($0) }),
            let url = URL(string: lines[flvIndex].url) {
             lineIndex = flvIndex
-            playFLV(lines[flvIndex], url: url)
+            playFLV(lines[flvIndex], url: url, keepPicture: false)
             return
         }
         failOver(message)
@@ -186,15 +188,17 @@ final class PlaybackSession: ObservableObject {
         }
     }
 
-    private func playFLV(_ line: PlayLine, url: URL) {
+    private func playFLV(_ line: PlayLine, url: URL, keepPicture: Bool = false) {
         readyWatch?.cancel()
         avPlayerStorage?.pause()
-        avPlayerStorage?.replaceCurrentItem(with: nil)
+        if !keepPicture {
+            avPlayerStorage?.replaceCurrentItem(with: nil)
+        }
         usesAVPlayer = false
         triedFLV = true
         statusText = "FLV 硬解"
         decoderText = "正在打开"
-        flvPlayer.play(url: url, headers: line.headers)
+        flvPlayer.play(url: url, headers: line.headers, keepPicture: keepPicture)
         applyTransport()
     }
 

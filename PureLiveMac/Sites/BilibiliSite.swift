@@ -71,6 +71,68 @@ final class BilibiliSite: LiveSite {
     }
 
     func search(_ keyword: String, page: Int) async throws -> [LiveRoom] {
+        // Default search is the UP / streamer name. Room-title search is kept
+        // only as a secondary list after name hits.
+        async let anchorsTask = searchAnchors(keyword, page: page)
+        async let roomsTask = searchRoomsByTitle(keyword, page: page)
+        let anchors = (try? await anchorsTask) ?? []
+        let titleRooms = (try? await roomsTask) ?? []
+
+        var titled: [String: LiveRoom] = [:]
+        for room in titleRooms {
+            titled[room.roomId] = room
+        }
+
+        var merged: [LiveRoom] = []
+        var seen = Set<String>()
+        for anchor in anchors {
+            var room = titled[anchor.roomId] ?? anchor
+            if room.title.isEmpty || room.cover.isEmpty {
+                if let detailed = try? await detail(for: room) {
+                    room = detailed
+                }
+            }
+            if seen.insert(room.id).inserted {
+                merged.append(room)
+            }
+        }
+        for room in titleRooms where seen.insert(room.id).inserted {
+            merged.append(room)
+        }
+        return SearchRanking.preferStreamerName(merged, keyword: keyword)
+    }
+
+    private func searchAnchors(_ keyword: String, page: Int) async throws -> [LiveRoom] {
+        let json = try await HTTPClient.getJSON(
+            "https://api.bilibili.com/x/web-interface/search/type",
+            query: [
+                "context": "", "search_type": "live_user", "cover_type": "user_cover",
+                "keyword": keyword, "page": "\(page)", "page_size": "30",
+            ],
+            headers: try await headers()
+        )
+        return JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["result"]).compactMap { item in
+            let row = JSONBox.dict(item)
+            let roomId = JSONBox.string(row["roomid"])
+            guard !roomId.isEmpty, roomId != "0" else { return nil }
+            let live = JSONBox.int(row["live_status"]) == 1 || JSONBox.string(row["is_live"]) == "1"
+                || (row["is_live"] as? Bool) == true
+            let nick = stripTags(JSONBox.string(row["uname"]))
+            return LiveRoom(
+                platform: .bilibili,
+                roomId: roomId,
+                title: nick,
+                nick: nick,
+                cover: "",
+                avatar: absolute(JSONBox.string(row["uface"])),
+                watching: JSONBox.string(row["attentions"]),
+                area: JSONBox.string(row["cate_name"]),
+                status: live ? .live : .offline
+            )
+        }
+    }
+
+    private func searchRoomsByTitle(_ keyword: String, page: Int) async throws -> [LiveRoom] {
         let json = try await HTTPClient.getJSON(
             "https://api.bilibili.com/x/web-interface/search/type",
             query: [
@@ -87,7 +149,7 @@ final class BilibiliSite: LiveSite {
                 platform: .bilibili,
                 roomId: JSONBox.string(row["roomid"]),
                 title: stripTags(JSONBox.string(row["title"])),
-                nick: JSONBox.string(row["uname"]),
+                nick: stripTags(JSONBox.string(row["uname"])),
                 cover: absolute(JSONBox.string(row["cover"])),
                 avatar: absolute(JSONBox.string(row["uface"])),
                 watching: JSONBox.string(row["online"]),

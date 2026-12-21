@@ -118,7 +118,7 @@ final class DouyinSite: LiveSite {
         if found.isEmpty {
             throw SiteError.message("没有搜到抖音直播间")
         }
-        return found
+        return SearchRanking.preferStreamerName(found, keyword: trimmed)
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {

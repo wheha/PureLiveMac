@@ -22,6 +22,8 @@ final class FLVHardwarePlayer: NSObject {
     private var waitingForKeyframe = false
     private var playStartedAt: CFAbsoluteTime = 0
     private var firstFrameMs: Int?
+    private var lastReceivedVideoTS: Int?
+    private var liveEdgeCatchUps = 0
     private(set) var codecName = "VideoToolbox"
     private(set) var audioReady = false
     private(set) var audioSampleRate = 0
@@ -41,8 +43,8 @@ final class FLVHardwarePlayer: NSObject {
         synchronizer.addRenderer(audioRenderer)
     }
 
-    func play(url: URL, headers: [String: String]) {
-        stop()
+    func play(url: URL, headers: [String: String], keepPicture: Bool = false) {
+        stop(removingDisplayedImage: !keepPicture)
         started = false
         videoFormat = nil
         audioFormat = nil
@@ -55,6 +57,8 @@ final class FLVHardwarePlayer: NSObject {
         waitingForKeyframe = true
         playStartedAt = CFAbsoluteTimeGetCurrent()
         firstFrameMs = nil
+        lastReceivedVideoTS = nil
+        liveEdgeCatchUps = 0
         audioRenderer.volume = volume
         startMetrics()
         task = Task { [weak self] in
@@ -62,7 +66,7 @@ final class FLVHardwarePlayer: NSObject {
         }
     }
 
-    func stop() {
+    func stop(removingDisplayedImage: Bool = true) {
         task?.cancel()
         task = nil
         metricsTask?.cancel()
@@ -70,7 +74,9 @@ final class FLVHardwarePlayer: NSObject {
         synchronizer.rate = 0
         videoRenderer.stopRequestingMediaData()
         audioRenderer.stopRequestingMediaData()
-        videoRenderer.flush(removingDisplayedImage: true)
+        // Refresh keeps the last picture on screen until the new live-edge
+        // keyframe arrives, so the viewer does not sit on a black frame.
+        videoRenderer.flush(removingDisplayedImage: removingDisplayedImage)
         audioRenderer.flush()
         audioRenderer.volume = 0
         audioClock.reset()
@@ -91,6 +97,7 @@ final class FLVHardwarePlayer: NSObject {
 
     private func read(url: URL, headers: [String: String]) async {
         let stream = HTTPByteStream()
+        var governor = LiveEdgeGovernor()
         do {
             var buffer = Data()
             var headerParsed = false
@@ -110,10 +117,17 @@ final class FLVHardwarePlayer: NSObject {
                     buffer.removeSubrange(0..<13)
                     headerParsed = true
                 }
+                // Bilibili HTTP-FLV opens with several seconds of GOP cache.
+                // Hold that burst, then start at the newest keyframe so playback
+                // sits on the live edge instead of playing the cache in order.
+                var arrived: [FLVTag] = []
                 while let tag = popTag(from: &buffer) {
-                    try await handle(tag)
+                    arrived.append(tag)
                 }
+                try await emit(governor.ingest(arrived, now: CFAbsoluteTimeGetCurrent()), governor: &governor)
+                try await emit(governor.flushIfDue(now: CFAbsoluteTimeGetCurrent()), governor: &governor)
             }
+            try await emit(governor.flushIfDue(now: CFAbsoluteTimeGetCurrent() + LiveEdgeGovernor.maxCatchUpSeconds), governor: &governor)
             if !Task.isCancelled {
                 await fail("直播流已结束")
             }
@@ -123,6 +137,38 @@ final class FLVHardwarePlayer: NSObject {
             stream.cancel()
             await fail(error.localizedDescription)
         }
+    }
+
+    private func emit(_ tags: [FLVTag], governor: inout LiveEdgeGovernor) async throws {
+        if governor.consumeResync() {
+            resyncForLiveEdge()
+        }
+        for tag in tags {
+            if shouldCatchUpDuringPlayback(tag) {
+                resyncForLiveEdge()
+                governor.notePlaybackCatchUp()
+            }
+            try await handle(tag)
+        }
+    }
+
+    private func shouldCatchUpDuringPlayback(_ tag: FLVTag) -> Bool {
+        guard started, !paused, firstFrameMs != nil, LiveEdgeGovernor.isVideoKeyframe(tag) else { return false }
+        let playheadMs = Int((CMTimeGetSeconds(synchronizer.currentTime()) * 1000).rounded())
+        // Stay smooth: only jump when playback is clearly behind the newest
+        // frame the CDN has already delivered. A short renderer queue is normal.
+        return tag.timestamp - playheadMs > LiveEdgeGovernor.playbackLagLimitMs
+    }
+
+    private func resyncForLiveEdge() {
+        videoRenderer.flush(removingDisplayedImage: false)
+        audioRenderer.flush()
+        audioClock.reset()
+        waitingForKeyframe = true
+        started = false
+        lastVideoDTS = nil
+        synchronizer.rate = 0
+        liveEdgeCatchUps += 1
     }
 
     private func popTag(from buffer: inout Data) -> FLVTag? {
@@ -151,6 +197,7 @@ final class FLVHardwarePlayer: NSObject {
     private func handleVideo(_ tag: FLVTag) async throws {
         let data = tag.payload
         guard data.count > 5 else { return }
+        lastReceivedVideoTS = tag.timestamp
         let codec = data[data.startIndex] & 0x0f
         let packetType = data[data.startIndex + 1]
         let composition = int24(data, 2)
@@ -343,6 +390,11 @@ final class FLVHardwarePlayer: NSObject {
         if let dropped { payload["droppedFrames"] = dropped }
         if let total { payload["totalFrames"] = total }
         if let delay { payload["accumulatedFrameDelay"] = delay }
+        payload["liveEdgeCatchUps"] = liveEdgeCatchUps
+        if started, let lastReceivedVideoTS {
+            let playheadMs = Int((CMTimeGetSeconds(synchronizer.currentTime()) * 1000).rounded())
+            payload["playheadLagMs"] = max(0, lastReceivedVideoTS - playheadMs)
+        }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("purelive-display-metrics.json")
@@ -704,10 +756,144 @@ private struct BitReader {
     }
 }
 
-private struct FLVTag {
+struct FLVTag {
     var type: UInt8
     var timestamp: Int
     var payload: Data
+}
+
+/// Drops the CDN GOP cache that HTTP-FLV sends at connect, then keeps playback
+/// near the newest keyframe. Quality is unchanged: skipped tags are only the
+/// already-late backlog, never a lower resolution or frame rate.
+struct LiveEdgeGovernor {
+    static let maxCatchUpSeconds = 1.15
+    static let minCatchUpSeconds = 0.28
+    static let playbackLagLimitMs = 2_400
+
+    private var pending: [FLVTag] = []
+    private var catchingUp = true
+    private var firstVideoWall: CFAbsoluteTime?
+    private var firstVideoTS: Int?
+    private var lastVideoTS: Int?
+    private var lastBacklog = 0.0
+    private var backlogStableSince: CFAbsoluteTime?
+    private var needsResync = false
+
+    mutating func ingest(_ tags: [FLVTag], now: CFAbsoluteTime) -> [FLVTag] {
+        var output: [FLVTag] = []
+        for tag in tags {
+            note(tag, now: now)
+            if catchingUp {
+                pending.append(tag)
+            } else {
+                output.append(tag)
+            }
+        }
+        if catchingUp, shouldFinish(now: now) {
+            output.append(contentsOf: finishCatchUp())
+        }
+        return output
+    }
+
+    mutating func flushIfDue(now: CFAbsoluteTime) -> [FLVTag] {
+        guard catchingUp, firstVideoWall != nil, shouldFinish(now: now) else { return [] }
+        return finishCatchUp()
+    }
+
+    mutating func consumeResync() -> Bool {
+        let value = needsResync
+        needsResync = false
+        return value
+    }
+
+    mutating func notePlaybackCatchUp() {
+        needsResync = false
+    }
+
+    static func trimToLiveEdge(_ tags: [FLVTag]) -> [FLVTag] {
+        guard let keyIndex = tags.lastIndex(where: isVideoKeyframe) else { return tags }
+        var configs: [FLVTag] = []
+        var seenVideoConfig = false
+        var seenAudioConfig = false
+        for tag in tags[..<keyIndex] {
+            if isVideoConfig(tag), !seenVideoConfig {
+                configs.append(tag)
+                seenVideoConfig = true
+            } else if isAudioConfig(tag), !seenAudioConfig {
+                configs.append(tag)
+                seenAudioConfig = true
+            } else if isVideoConfig(tag) {
+                if let index = configs.lastIndex(where: isVideoConfig) {
+                    configs[index] = tag
+                } else {
+                    configs.append(tag)
+                }
+            } else if isAudioConfig(tag) {
+                if let index = configs.lastIndex(where: isAudioConfig) {
+                    configs[index] = tag
+                } else {
+                    configs.append(tag)
+                }
+            }
+        }
+        return configs + Array(tags[keyIndex...])
+    }
+
+    static func isVideoKeyframe(_ tag: FLVTag) -> Bool {
+        guard tag.type == 9, tag.payload.count > 1 else { return false }
+        let frameType = tag.payload[tag.payload.startIndex] >> 4
+        let packetType = tag.payload[tag.payload.startIndex + 1]
+        return frameType == 1 && packetType == 1
+    }
+
+    private mutating func note(_ tag: FLVTag, now: CFAbsoluteTime) {
+        guard tag.type == 9, tag.payload.count > 1 else { return }
+        let packetType = tag.payload[tag.payload.startIndex + 1]
+        guard packetType == 1 else { return }
+        if firstVideoWall == nil {
+            firstVideoWall = now
+            firstVideoTS = tag.timestamp
+        }
+        lastVideoTS = tag.timestamp
+        guard let firstVideoWall, let firstVideoTS, let lastVideoTS else { return }
+        let media = Double(lastVideoTS - firstVideoTS) / 1000
+        let wall = now - firstVideoWall
+        let backlog = media - wall
+        if backlog > lastBacklog + 0.12 {
+            lastBacklog = backlog
+            backlogStableSince = now
+        } else if backlogStableSince == nil {
+            backlogStableSince = now
+        }
+    }
+
+    private func shouldFinish(now: CFAbsoluteTime) -> Bool {
+        guard let firstVideoWall else { return false }
+        let elapsed = now - firstVideoWall
+        if elapsed >= Self.maxCatchUpSeconds { return true }
+        guard elapsed >= Self.minCatchUpSeconds, lastVideoTS != nil else { return false }
+        if let backlogStableSince, now - backlogStableSince >= 0.18, lastBacklog >= 0.8 {
+            return true
+        }
+        // A stream that never dumps a cache can start as soon as a keyframe exists.
+        return lastBacklog < 0.8 && pending.contains(where: Self.isVideoKeyframe)
+    }
+
+    private mutating func finishCatchUp() -> [FLVTag] {
+        catchingUp = false
+        let trimmed = Self.trimToLiveEdge(pending)
+        pending.removeAll()
+        needsResync = false
+        return trimmed
+    }
+
+    private static func isVideoConfig(_ tag: FLVTag) -> Bool {
+        tag.type == 9 && tag.payload.count > 1 && tag.payload[tag.payload.startIndex + 1] == 0
+    }
+
+    private static func isAudioConfig(_ tag: FLVTag) -> Bool {
+        tag.type == 8 && tag.payload.count > 1 && tag.payload[tag.payload.startIndex + 1] == 0
+    }
 }
 
 /// Live FLV never ends, so the player reads response chunks instead of waiting
@@ -722,6 +908,8 @@ private final class HTTPByteStream: NSObject, URLSessionDataDelegate {
         AsyncThrowingStream { continuation in
             self.continuation = continuation
             var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.networkServiceType = .avStreaming
             headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
             let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
             self.session = session
