@@ -49,7 +49,6 @@ struct PlayerPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
         .background(WhiteTheme.canvas)

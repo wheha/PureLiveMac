@@ -206,7 +206,14 @@ final class BilibiliSite: LiveSite {
             let leftHTTP = lhs.protocolName == "http_stream"
             let rightHTTP = rhs.protocolName == "http_stream"
             if leftHTTP != rightHTTP { return leftHTTP && !rightHTTP }
-            return formatRank(lhs.format) < formatRank(rhs.format)
+            if formatRank(lhs.format) != formatRank(rhs.format) {
+                return formatRank(lhs.format) < formatRank(rhs.format)
+            }
+            // Same highest qn: HEVC is the same 原画 tier, not a lower quality.
+            let leftHEVC = lhs.codec.lowercased().contains("hevc") || lhs.codec.lowercased().contains("h265")
+            let rightHEVC = rhs.codec.lowercased().contains("hevc") || rhs.codec.lowercased().contains("h265")
+            if leftHEVC != rightHEVC { return leftHEVC && !rightHEVC }
+            return false
         }
         guard let applied = candidates.first?.qn else {
             throw SiteError.message("哔哩哔哩没有返回可播放地址")

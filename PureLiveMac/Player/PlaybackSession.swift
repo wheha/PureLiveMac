@@ -18,7 +18,14 @@ final class PlaybackSession: ObservableObject {
 
     private var mpvStorage: MPVLivePlayer?
     private(set) var flvPlayer = FLVHardwarePlayer()
-    private(set) var avPlayer = AVPlayer()
+    private var avPlayerStorage: AVPlayer?
+
+    var avPlayer: AVPlayer {
+        if let avPlayerStorage { return avPlayerStorage }
+        let player = AVPlayer()
+        avPlayerStorage = player
+        return player
+    }
 
     var mpvPlayer: MPVLivePlayer {
         if let mpvStorage { return mpvStorage }
@@ -91,8 +98,8 @@ final class PlaybackSession: ObservableObject {
         readyWatch = nil
         mpvStorage?.stop()
         flvPlayer.stop()
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
+        avPlayerStorage?.pause()
+        avPlayerStorage?.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = false
         usesLibmpv = false
@@ -111,7 +118,7 @@ final class PlaybackSession: ObservableObject {
         mpvStorage = nil
         flvPlayer = FLVHardwarePlayer()
         bindFLVPlayer()
-        avPlayer = AVPlayer()
+        avPlayerStorage = nil
         statusText = "已休眠"
         decoderText = "停止解码"
     }
@@ -141,6 +148,9 @@ final class PlaybackSession: ObservableObject {
     }
 
     private func preferredStartIndex() -> Int {
+        if let hevc = lines.firstIndex(where: { Self.isFLV($0) && Self.isHEVC($0) }) {
+            return hevc
+        }
         if let flv = lines.firstIndex(where: { Self.isFLV($0) }) {
             return flv
         }
@@ -158,12 +168,17 @@ final class PlaybackSession: ObservableObject {
         line.format == .flv || line.url.lowercased().contains(".flv")
     }
 
+    private static func isHEVC(_ line: PlayLine) -> Bool {
+        let codec = (line.codec ?? "").lowercased()
+        return codec.contains("hevc") || codec.contains("h265") || codec.contains("hev1")
+    }
+
     private func playLibmpv(_ line: PlayLine, url: URL) {
         triedLibmpv = true
         readyWatch?.cancel()
         flvPlayer.stop()
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
+        avPlayerStorage?.pause()
+        avPlayerStorage?.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = false
         usesLibmpv = true
@@ -241,8 +256,8 @@ final class PlaybackSession: ObservableObject {
     private func playFLVFallback(_ line: PlayLine, url: URL) {
         readyWatch?.cancel()
         mpvStorage?.stop()
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
+        avPlayerStorage?.pause()
+        avPlayerStorage?.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = true
         usesLibmpv = false
@@ -264,13 +279,13 @@ final class PlaybackSession: ObservableObject {
 
     private func applyTransport() {
         let audible = muted ? 0 : volume
-        avPlayer.volume = audible
-        avPlayer.isMuted = muted || volume == 0
+        avPlayerStorage?.volume = audible
+        avPlayerStorage?.isMuted = muted || volume == 0
         flvPlayer.setVolume(audible)
         mpvStorage?.setVolume(audible)
         mpvStorage?.setMuted(muted || volume == 0)
         if paused {
-            avPlayer.pause()
+            avPlayerStorage?.pause()
             flvPlayer.setPaused(true)
             mpvStorage?.setPaused(true)
         } else if usesAVPlayer {

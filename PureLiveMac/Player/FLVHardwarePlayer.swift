@@ -73,6 +73,7 @@ final class FLVHardwarePlayer: NSObject {
         let stream = HTTPByteStream()
         do {
             var buffer = Data()
+            var offset = 0
             var headerParsed = false
             for try await chunk in stream.chunks(url: url, headers: headers) {
                 if Task.isCancelled {
@@ -81,17 +82,22 @@ final class FLVHardwarePlayer: NSObject {
                 }
                 buffer.append(chunk)
                 if !headerParsed {
-                    guard buffer.count >= 13 else { continue }
-                    guard buffer.starts(with: Data("FLV".utf8)) else {
+                    guard buffer.count - offset >= 13 else { continue }
+                    let start = buffer.startIndex
+                    guard buffer[start + offset] == 0x46, buffer[start + offset + 1] == 0x4c, buffer[start + offset + 2] == 0x56 else {
                         stream.cancel()
                         await fail("返回的不是 FLV 直播流")
                         return
                     }
-                    buffer.removeSubrange(0..<13)
+                    offset += 13
                     headerParsed = true
                 }
-                while let tag = popTag(from: &buffer) {
+                while let tag = popTag(from: buffer, offset: &offset) {
                     try await handle(tag)
+                }
+                if offset > 256 * 1024 {
+                    buffer.removeSubrange(0..<offset)
+                    offset = 0
                 }
             }
             if !Task.isCancelled {
@@ -105,15 +111,16 @@ final class FLVHardwarePlayer: NSObject {
         }
     }
 
-    private func popTag(from buffer: inout Data) -> FLVTag? {
-        guard buffer.count >= 11 else { return nil }
-        let type = buffer[buffer.startIndex]
-        let size = int24(buffer, 1)
+    private func popTag(from buffer: Data, offset: inout Int) -> FLVTag? {
+        guard buffer.count - offset >= 11 else { return nil }
+        let start = buffer.startIndex
+        let type = buffer[start + offset]
+        let size = int24(buffer, offset + 1)
         let total = 11 + size + 4
-        guard buffer.count >= total else { return nil }
-        let timestamp = int24(buffer, 4) | (Int(buffer[buffer.startIndex + 7]) << 24)
-        let payload = buffer.subdata(in: (buffer.startIndex + 11)..<(buffer.startIndex + 11 + size))
-        buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + total))
+        guard buffer.count - offset >= total else { return nil }
+        let timestamp = int24(buffer, offset + 4) | (Int(buffer[start + offset + 7]) << 24)
+        let payload = buffer.subdata(in: (start + offset + 11)..<(start + offset + 11 + size))
+        offset += total
         return FLVTag(type: type, timestamp: timestamp, payload: payload)
     }
 
@@ -182,7 +189,7 @@ final class FLVHardwarePlayer: NSObject {
 
     private func enqueueVideo(_ data: Data, format: CMVideoFormatDescription, pts: CMTime, keyframe: Bool) async throws {
         let sample = try sampleBuffer(data, format: format, pts: pts, duration: CMTime(value: 1, timescale: 30), keyframe: keyframe)
-        await waitUntilReady { self.displayLayer.isReadyForMoreMediaData }
+        await waitUntilReady(video: true)
         displayLayer.enqueue(sample)
         startIfNeeded(at: pts)
     }
@@ -190,15 +197,51 @@ final class FLVHardwarePlayer: NSObject {
     private func enqueueAudio(_ data: Data, format: CMAudioFormatDescription, pts: CMTime) async throws {
         let duration = CMTime(value: CMTimeValue(audioClock.framesPerPacket), timescale: CMTimeScale(audioClock.sampleRate))
         let sample = try sampleBuffer(data, format: format, pts: pts, duration: duration, keyframe: true)
-        await waitUntilReady { self.audioRenderer.isReadyForMoreMediaData }
+        await waitUntilReady(video: false)
         audioRenderer.enqueue(sample)
         startIfNeeded(at: pts)
     }
 
-    private func waitUntilReady(_ isReady: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(1.5)
-        while !isReady(), Date() < deadline, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 20_000_000)
+    private func waitUntilReady(video: Bool) async {
+        if video {
+            if displayLayer.isReadyForMoreMediaData { return }
+        } else if audioRenderer.isReadyForMoreMediaData {
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let gate = ReadyGate(continuation)
+            let queue = DispatchQueue.global(qos: .userInitiated)
+            if video {
+                displayLayer.requestMediaDataWhenReady(on: queue) { [weak self] in
+                    guard let self else {
+                        gate.resume()
+                        return
+                    }
+                    if self.displayLayer.isReadyForMoreMediaData || Task.isCancelled {
+                        self.displayLayer.stopRequestingMediaData()
+                        gate.resume()
+                    }
+                }
+            } else {
+                audioRenderer.requestMediaDataWhenReady(on: queue) { [weak self] in
+                    guard let self else {
+                        gate.resume()
+                        return
+                    }
+                    if self.audioRenderer.isReadyForMoreMediaData || Task.isCancelled {
+                        self.audioRenderer.stopRequestingMediaData()
+                        gate.resume()
+                    }
+                }
+            }
+            queue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                if video {
+                    self?.displayLayer.stopRequestingMediaData()
+                } else {
+                    self?.audioRenderer.stopRequestingMediaData()
+                }
+                gate.resume()
+            }
         }
     }
 
@@ -230,25 +273,31 @@ final class FLVHardwarePlayer: NSObject {
     }
 
     private func sampleBuffer(_ data: Data, format: CMFormatDescription, pts: CMTime, duration: CMTime, keyframe: Bool) throws -> CMSampleBuffer {
+        let memory = SampleMemory(copying: data)
+        var source = CMBlockBufferCustomBlockSource(
+            version: kCMBlockBufferCustomBlockSourceVersion,
+            AllocateBlock: nil,
+            FreeBlock: { refCon, _, _ in
+                guard let refCon else { return }
+                Unmanaged<SampleMemory>.fromOpaque(refCon).release()
+            },
+            refCon: Unmanaged.passRetained(memory).toOpaque()
+        )
         var block: CMBlockBuffer?
-        let status = data.withUnsafeBytes { raw -> OSStatus in
-            CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: nil,
-                blockLength: data.count,
-                blockAllocator: kCFAllocatorDefault,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: data.count,
-                flags: 0,
-                blockBufferOut: &block
-            )
-        }
-        guard status == kCMBlockBufferNoErr, let block else { throw SiteError.message("无法创建媒体缓冲") }
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            let replace = CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count)
-            guard replace == kCMBlockBufferNoErr else { throw SiteError.message("无法写入媒体缓冲") }
+        let status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: memory.pointer,
+            blockLength: memory.count,
+            blockAllocator: kCFAllocatorNull,
+            customBlockSource: &source,
+            offsetToData: 0,
+            dataLength: memory.count,
+            flags: 0,
+            blockBufferOut: &block
+        )
+        guard status == kCMBlockBufferNoErr, let block else {
+            Unmanaged<SampleMemory>.fromOpaque(source.refCon!).release()
+            throw SiteError.message("无法创建媒体缓冲")
         }
         var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
         var sampleSize = data.count
@@ -650,6 +699,38 @@ private final class HTTPByteStream: NSObject, URLSessionDataDelegate {
             continuation?.finish()
         }
         continuation = nil
+    }
+}
+
+private final class ReadyGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume() {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume()
+    }
+}
+
+private final class SampleMemory {
+    let pointer: UnsafeMutableRawPointer
+    let count: Int
+
+    init(copying data: Data) {
+        count = max(data.count, 1)
+        pointer = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 16)
+        data.copyBytes(to: pointer.assumingMemoryBound(to: UInt8.self), count: data.count)
+    }
+
+    deinit {
+        pointer.deallocate()
     }
 }
 
