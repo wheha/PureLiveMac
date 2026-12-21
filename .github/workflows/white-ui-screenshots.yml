@@ -59,6 +59,7 @@ jobs:
           ls -la "$OUT"
           test -f "$OUT/01-browse.png"
           test -f "$OUT/02-watch.png"
+          test -f "$OUT/03-hover-tooltip.png"
 
       - uses: actions/upload-artifact@v4
         with:

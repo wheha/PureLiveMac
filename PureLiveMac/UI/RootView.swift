@@ -38,7 +38,7 @@ struct RootView: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var openedRoom: LiveRoom?
-    @State private var showPlatforms = true
+    @State private var showSidebar = true
     @State private var showLoginHint = false
     @State private var forcedTooltip: RailItem?
 
@@ -48,8 +48,10 @@ struct RootView: View {
                 IconRail(selection: rail, forcedTooltip: forcedTooltip) { item in
                     selectRail(item)
                 }
-                if openedRoom == nil, showPlatforms {
-                    platformSidebar
+                .zIndex(40)
+                if openedRoom == nil, showSidebar {
+                    categorySidebar
+                        .zIndex(1)
                 }
                 if let room = openedRoom {
                     PlayerPage(room: room, onBack: closeRoom)
@@ -61,6 +63,7 @@ struct RootView: View {
                 }
             }
             topBar
+                .zIndex(10)
         }
         .background(WhiteTheme.canvas)
         .background(WindowChromeInstaller())
@@ -101,7 +104,7 @@ struct RootView: View {
                 .buttonStyle(.plain)
             } else {
                 Button {
-                    showPlatforms.toggle()
+                    showSidebar.toggle()
                 } label: {
                     Image(systemName: "line.3.horizontal")
                         .font(.system(size: 15, weight: .semibold))
@@ -109,31 +112,10 @@ struct RootView: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.plain)
-                .help("平台")
-            }
+                .help("分类")
 
-            HStack(spacing: 8) {
-                TextField("搜索直播间或主播", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .onSubmit { Task { await search() } }
-                Button {
-                    Task { await search() }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(WhiteTheme.secondary)
-                }
-                .buttonStyle(.plain)
-                Image(systemName: "mic")
-                    .foregroundStyle(WhiteTheme.secondary)
-                    .help("语音搜索暂未接入")
+                platformTabs
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(WhiteTheme.searchFill)
-            .overlay(Capsule().stroke(WhiteTheme.line, lineWidth: 1))
-            .clipShape(Capsule())
-            .frame(maxWidth: 560)
 
             Spacer()
 
@@ -160,55 +142,91 @@ struct RootView: View {
         .background(WindowDragRegion())
     }
 
-    private var platformSidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("平台")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(WhiteTheme.muted)
-                .padding(.horizontal, 16)
-                .padding(.top, 40)
-                .padding(.bottom, 6)
+    private var platformTabs: some View {
+        HStack(spacing: 6) {
             ForEach(LivePlatform.sidebarOrder) { item in
                 Button {
-                    platform = item
-                    chip = .recommend
-                    searching = false
-                    searchText = ""
-                    if rail == .favorites || rail == .history {
-                        rail = .home
-                    }
+                    selectPlatform(item)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         Text(item.badgeLetter)
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
+                            .frame(width: 18, height: 18)
                             .background(item.badgeColor)
                             .clipShape(Circle())
                         Text(item.title)
-                            .font(.system(size: 13, weight: platform == item ? .semibold : .regular))
-                            .foregroundStyle(WhiteTheme.text)
-                        Spacer()
+                            .font(.system(size: 12, weight: platform == item ? .semibold : .regular))
+                            .foregroundStyle(platform == item ? Color.white : WhiteTheme.text)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(platform == item ? WhiteTheme.selected : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(platform == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
+                    .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 8)
             }
-            Spacer()
         }
-        .frame(width: 168)
+    }
+
+    private var categorySidebar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            searchField
+                .padding(.horizontal, 12)
+                .padding(.top, 44)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(chips) { item in
+                        Button {
+                            chip = item
+                            searching = false
+                            if rail == .favorites || rail == .history {
+                                rail = .home
+                            }
+                        } label: {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
+                                .foregroundStyle(chip == item ? Color.white : WhiteTheme.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(chip == item ? WhiteTheme.chipSelected : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(width: 196)
         .background(WhiteTheme.sidebar)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            TextField("搜索直播间或主播", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .onSubmit { Task { await search() } }
+            Button {
+                Task { await search() }
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(WhiteTheme.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(WhiteTheme.canvas)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WhiteTheme.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var browseContent: some View {
         VStack(spacing: 0) {
-            if showsChips {
-                chipRow
-            }
             if loading && rooms.isEmpty {
                 ProgressView("正在加载")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -232,41 +250,12 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 22)
-                    .padding(.top, 4)
+                    .padding(.top, 8)
                     .padding(.bottom, 28)
                 }
             }
         }
         .background(WhiteTheme.canvas)
-    }
-
-    private var chipRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(chips) { item in
-                    Button {
-                        chip = item
-                        searching = false
-                    } label: {
-                        Text(item.title)
-                            .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
-                            .foregroundStyle(chip == item ? Color.white : WhiteTheme.text)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(chip == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 2)
-            .padding(.bottom, 16)
-        }
-    }
-
-    private var showsChips: Bool {
-        !searching && (rail == .home || rail == .live)
     }
 
     private var chips: [CategoryChip] {
@@ -278,6 +267,16 @@ struct RootView: View {
         case .favorites: return "还没有关注。在推荐或分区里点心形即可关注。"
         case .history: return "还没有观看历史。"
         default: return searching ? "没有搜到直播间" : "这一栏暂时没有直播间"
+        }
+    }
+
+    private func selectPlatform(_ item: LivePlatform) {
+        platform = item
+        chip = .recommend
+        searching = false
+        searchText = ""
+        if rail == .favorites || rail == .history {
+            rail = .home
         }
     }
 
@@ -383,6 +382,11 @@ struct RootView: View {
         try? await Task.sleep(nanoseconds: 3_500_000_000)
         ScreenshotDemo.capture(named: "01-browse.png")
         try? await Task.sleep(nanoseconds: 400_000_000)
+        forcedTooltip = .favorites
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        ScreenshotDemo.capture(named: "03-hover-tooltip.png")
+        forcedTooltip = nil
+        try? await Task.sleep(nanoseconds: 300_000_000)
         if let room = rooms.first(where: { $0.isLive }) ?? rooms.first {
             open(room)
         }

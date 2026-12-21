@@ -46,6 +46,14 @@ struct IconRail: View {
         .padding(.top, 30)
         .frame(width: 64)
         .background(WhiteTheme.canvas)
+        .overlay(alignment: .topLeading) {
+            if let item = visibleTooltip {
+                tooltipLabel(item)
+                    .offset(x: 52, y: tooltipOffsetY(item))
+                    .allowsHitTesting(false)
+            }
+        }
+        .zIndex(40)
         .onDisappear { hoverTask?.cancel() }
     }
 
@@ -61,20 +69,6 @@ struct IconRail: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .leading) {
-            if visibleTooltip == item {
-                Text(item.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.86))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .offset(x: 46)
-                    .fixedSize()
-                    .allowsHitTesting(false)
-            }
-        }
         .onHover { inside in
             hoverTask?.cancel()
             if inside {
@@ -90,7 +84,23 @@ struct IconRail: View {
             }
         }
         .accessibilityLabel(item.title)
-        .zIndex(visibleTooltip == item ? 1 : 0)
+    }
+
+    private func tooltipLabel(_ item: RailItem) -> some View {
+        Text(item.title)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.86))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 6, y: 1)
+            .fixedSize()
+    }
+
+    private func tooltipOffsetY(_ item: RailItem) -> CGFloat {
+        let index = CGFloat(RailItem.allCases.firstIndex(of: item) ?? 0)
+        return 30 + index * 46 + 9
     }
 
     private var visibleTooltip: RailItem? {
