@@ -9,6 +9,11 @@ protocol LiveSite: AnyObject {
     func detail(for room: LiveRoom) async throws -> LiveRoom
     func qualities(for room: LiveRoom) async throws -> [LiveQuality]
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution
+    func resetSession()
+}
+
+extension LiveSite {
+    func resetSession() {}
 }
 
 enum SiteRegistry {
@@ -26,6 +31,13 @@ enum SiteRegistry {
         }
     }
 
+    static func resetSessions() {
+        bilibili.resetSession()
+        douyu.resetSession()
+        huya.resetSession()
+        douyin.resetSession()
+    }
+
     /// Highest advertised quality. Douyu keeps the platform order, where the
     /// first `multirates` entry is the source stream and the numeric rate is
     /// not a bitrate.
@@ -35,8 +47,4 @@ enum SiteRegistry {
             return lhs.id < rhs.id
         }
     }
-
-    /// Login can refresh cached site state after the account session changes.
-    /// Stream resolving stays in each site; this is only a reset hook.
-    static func resetSessions() {}
 }

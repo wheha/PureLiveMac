@@ -71,7 +71,7 @@ enum HTTPClient {
     private static func throwIfNeeded(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
-            let snippet = String(data: data.prefix(180), encoding: .utf8) ?? ""
+            let snippet = CookieSupport.redacted(String(data: data.prefix(180), encoding: .utf8) ?? "")
             throw SiteError.message("HTTP \(http.statusCode) \(snippet)")
         }
     }

@@ -115,10 +115,14 @@ final class DouyuSite: LiveSite {
         }
         // `multirates` is already ordered from source quality downward. The
         // numeric rate is an opaque code, so sorting by that number would put
-        // a low tier above 原画.
-        return rates.enumerated().map { index, item in
-            LiveQuality(id: "\(item.0)", name: item.1, sort: rates.count - index, requestValue: "\(item.0)")
-        }
+        // a low tier above 原画. Unlogged rooms still list 原画, but the
+        // applied rate is a lower tier such as 蓝光4M.
+        return QualityPolicy.douyuQualities(rates: rates, appliedRate: JSONBox.int(playData["rate"]))
+    }
+
+    func resetSession() {
+        encryption = [:]
+        encryptionFetchedAt = 0
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
@@ -186,7 +190,7 @@ final class DouyuSite: LiveSite {
         components.queryItems = [
             URLQueryItem(name: "enc_data", value: JSONBox.string(encryption["enc_data"])),
             URLQueryItem(name: "tt", value: "\(timestamp)"),
-            URLQueryItem(name: "did", value: deviceId),
+            URLQueryItem(name: "did", value: playbackDeviceId()),
             URLQueryItem(name: "auth", value: auth),
             URLQueryItem(name: "cdn", value: cdn),
             URLQueryItem(name: "rate", value: "\(rate)"),
@@ -204,7 +208,7 @@ final class DouyuSite: LiveSite {
         if !force, !encryption.isEmpty, now - encryptionFetchedAt < 300 { return }
         let json = try await HTTPClient.getJSON(
             "https://www.douyu.com/wgapi/livenc/liveweb/websec/getEncryption",
-            query: ["did": deviceId],
+            query: ["did": playbackDeviceId()],
             headers: headers()
         )
         let data = JSONBox.dict(JSONBox.dict(json)["data"])
@@ -267,13 +271,24 @@ final class DouyuSite: LiveSite {
         return generated
     }
 
+    private func playbackDeviceId() -> String {
+        let login = AccountStore.shared.cookie(for: .douyu)
+        let loginDid = CookieSupport.value(login, name: "dy_did")
+        if !loginDid.isEmpty { return loginDid }
+        let acfDid = CookieSupport.value(login, name: "acf_did")
+        return acfDid.isEmpty ? deviceId : acfDid
+    }
+
     private func headers(roomId: String = "") -> [String: String] {
-        [
+        let login = AccountStore.shared.cookie(for: .douyu)
+        let did = playbackDeviceId()
+        let anonymous = "dy_did=\(did); acf_did=\(did)"
+        return [
             "Accept": "application/json, text/plain, */*",
             "Origin": "https://www.douyu.com",
             "Referer": roomId.isEmpty ? "https://www.douyu.com/" : "https://www.douyu.com/\(roomId)",
             "User-Agent": userAgent,
-            "Cookie": "dy_did=\(deviceId); acf_did=\(deviceId)",
+            "Cookie": CookieSupport.merge(anonymous, login),
         ]
     }
 
