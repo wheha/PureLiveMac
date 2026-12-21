@@ -52,6 +52,8 @@ struct AccountSheet: View {
         }
         .padding(20)
         .frame(minWidth: 560, minHeight: 520)
+        .background(Color.white)
+        .preferredColorScheme(.light)
         .sheet(isPresented: $showWebLogin) {
             webLogin
         }

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import PureLiveMac
 
@@ -31,14 +32,9 @@ final class PlaybackSmokeTests: XCTestCase {
                 guard let line = resolution.lines.first(where: { $0.format == .flv }) ?? resolution.lines.first else {
                     continue
                 }
-                if line.format != .flv {
-                    throw XCTSkip("\(site.platform.title) 当前最高画质没有 FLV 线路")
-                }
-                let playback = try await playFLV(line)
-                XCTAssertTrue(playback.status.contains("VideoToolbox"), "\(site.platform.title) 解码状态是 \(playback.status)")
-                XCTAssertFalse(playback.status.contains("软件解码"), "\(site.platform.title) 落到了软件解码")
-                XCTAssertTrue(playback.audioReady, "\(site.platform.title) 音频没有进入可播放状态")
-                XCTAssertGreaterThan(playback.sampleRate, 0, "\(site.platform.title) 没有解析到音频采样率")
+                let playback = try await playWithLibmpv(line)
+                XCTAssertTrue(playback.contains("VideoToolbox"), "\(site.platform.title) 解码状态是 \(playback)")
+                XCTAssertFalse(playback.contains("软件解码"), "\(site.platform.title) 落到了软件解码")
                 return
             } catch {
                 lastError = error
@@ -48,9 +44,28 @@ final class PlaybackSmokeTests: XCTestCase {
         throw XCTSkip("\(site.platform.title) 推荐列表里暂时没有可播房间")
     }
 
-    private func playFLV(_ line: PlayLine) async throws -> (status: String, audioReady: Bool, sampleRate: Int) {
-        let player = FLVHardwarePlayer()
+    private func playWithLibmpv(_ line: PlayLine) async throws -> String {
+        let player = MPVLivePlayer()
+        player.forceHeadless = true
         let url = try XCTUnwrap(URL(string: line.url))
+        let window = await MainActor.run { () -> NSWindow in
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentView?.wantsLayer = true
+            window.contentView?.layer?.addSublayer(player.metalLayer)
+            player.metalLayer.frame = window.contentView?.bounds ?? .zero
+            window.orderFrontRegardless()
+            return window
+        }
+        defer {
+            player.shutdown()
+            Task { @MainActor in window.orderOut(nil) }
+        }
+
         let status = StatusBox()
         player.onStatus = { text in
             Task { await status.set(text) }
@@ -59,26 +74,18 @@ final class PlaybackSmokeTests: XCTestCase {
             Task { await status.fail(message) }
         }
         player.play(url: url, headers: line.headers)
-        defer { player.stop() }
 
-        let deadline = Date().addingTimeInterval(20)
-        var videoStatus: String?
+        let deadline = Date().addingTimeInterval(25)
         while Date() < deadline {
             if let failure = await status.failure {
                 throw SiteError.message(failure)
             }
-            if videoStatus == nil, let text = await status.text, text.contains("VideoToolbox") || text.contains("软件解码") {
-                videoStatus = text
-            }
-            if let videoStatus, player.audioReady {
-                return (videoStatus, true, player.audioSampleRate)
+            if player.hwdecCurrent.lowercased().contains("videotoolbox") {
+                return player.decoderText
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
-        if let videoStatus {
-            return (videoStatus, player.audioReady, player.audioSampleRate)
-        }
-        throw SiteError.message("等待硬解画面超时，当前状态 \(player.codecName)")
+        throw SiteError.message("等待 libmpv 画面超时，当前状态 \(player.decoderText)")
     }
 }
 

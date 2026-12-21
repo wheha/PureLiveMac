@@ -7,6 +7,16 @@ Stream discovery for Bilibili, Douyu, Huya, and Douyin is ported from the Pure L
 project maintained at https://github.com/liuchuancong/pure_live, which is
 itself derived from https://github.com/Jackiu1997/pure_live.
 
-Playback uses the macOS system media stack and VideoToolbox. The Flutter
-player, software-decode defaults, and non-macOS platforms from the upstream
-project are not included.
+Playback uses libmpv through MPVKit 1.1.1 (https://github.com/mpvkit/MPVKit).
+The embedded libraries include mpv, FFmpeg, and MoltenVK. Video decode prefers
+VideoToolbox. If libmpv cannot start, FLV playback falls back to the previous
+VideoToolbox player and HLS playback can fall back to the macOS AVPlayer stack.
+
+This application does not embed IINA. The Flutter player, software-decode
+defaults, and non-macOS platforms from the upstream Pure Live project are not
+included.
+
+Third-party license texts are in licenses/. Corresponding source for MPVKit and
+its binary dependencies is published at the URLs recorded in
+PureLiveMac.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+after the first package resolve, and at https://github.com/mpvkit/MPVKit.
