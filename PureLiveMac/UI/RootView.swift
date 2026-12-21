@@ -37,7 +37,8 @@ struct RootView: View {
     @State private var searching = false
     @State private var loading = false
     @State private var errorText: String?
-    @State private var openedRoom: LiveRoom?
+    @State private var openedRooms: [LiveRoom] = []
+    @State private var selectedRoomID: String?
     @State private var showSidebar = true
     @State private var showLoginHint = false
     @State private var forcedTooltip: RailItem?
@@ -49,18 +50,12 @@ struct RootView: View {
                     selectRail(item)
                 }
                 .zIndex(40)
-                if openedRoom == nil, showSidebar {
-                    categorySidebar
+                if showSidebar || watching {
+                    roomSidebar
                         .zIndex(1)
                 }
-                if let room = openedRoom {
-                    PlayerPage(room: room, onBack: closeRoom)
-                        .environmentObject(library)
-                        .padding(.top, 44)
-                } else {
-                    browseContent
-                        .padding(.top, 44)
-                }
+                content
+                    .padding(.top, 44)
             }
             topBar
                 .zIndex(10)
@@ -83,12 +78,38 @@ struct RootView: View {
         "\(rail.rawValue)-\(platform.rawValue)-\(chip.id)-\(searching)"
     }
 
+    private var watching: Bool { selectedRoomID != nil }
+
+    private var content: some View {
+        ZStack {
+            browseContent
+                .opacity(watching ? 0 : 1)
+                .allowsHitTesting(!watching)
+
+            ForEach(openedRooms) { room in
+                PlayerPage(
+                    room: room,
+                    isActive: selectedRoomID == room.id,
+                    onBack: returnToBrowse,
+                    onDetail: { fresh in
+                        if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
+                            openedRooms[index] = fresh
+                        }
+                    }
+                )
+                .environmentObject(library)
+                .opacity(selectedRoomID == room.id ? 1 : 0)
+                .allowsHitTesting(selectedRoomID == room.id)
+            }
+        }
+    }
+
     private var topBar: some View {
         HStack(spacing: 14) {
             Color.clear.frame(width: 68, height: 28)
-            if openedRoom != nil {
+            if watching {
                 Button {
-                    closeRoom()
+                    returnToBrowse()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.left")
@@ -112,7 +133,7 @@ struct RootView: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.plain)
-                .help("分类")
+                .help("侧栏")
 
                 platformTabs
             }
@@ -169,31 +190,22 @@ struct RootView: View {
         }
     }
 
-    private var categorySidebar: some View {
+    private var roomSidebar: some View {
         VStack(alignment: .leading, spacing: 10) {
             searchField
                 .padding(.horizontal, 12)
                 .padding(.top, 44)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(chips) { item in
-                        Button {
-                            chip = item
-                            searching = false
-                            if rail == .favorites || rail == .history {
-                                rail = .home
-                            }
-                        } label: {
-                            Text(item.title)
-                                .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
-                                .foregroundStyle(chip == item ? Color.white : WhiteTheme.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(chip == item ? WhiteTheme.chipSelected : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
+                    if openedRooms.isEmpty {
+                        Text("打开的直播间会出现在这里")
+                            .font(.system(size: 12))
+                            .foregroundStyle(WhiteTheme.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 4)
+                    }
+                    ForEach(openedRooms) { room in
+                        roomTab(room)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -202,6 +214,43 @@ struct RootView: View {
         }
         .frame(width: 196)
         .background(WhiteTheme.sidebar)
+    }
+
+    private func roomTab(_ room: LiveRoom) -> some View {
+        let selected = selectedRoomID == room.id
+        return HStack(spacing: 8) {
+            Button {
+                selectRoom(room)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(room.nick.isEmpty ? room.title : room.nick)
+                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.white : WhiteTheme.text)
+                        .lineLimit(1)
+                    Text(room.title)
+                        .font(.system(size: 11))
+                        .foregroundStyle(selected ? Color.white.opacity(0.78) : WhiteTheme.muted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                closeTab(room)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(selected ? Color.white.opacity(0.86) : WhiteTheme.secondary)
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
+            .help("关闭")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(selected ? WhiteTheme.chipSelected : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var searchField: some View {
@@ -227,6 +276,9 @@ struct RootView: View {
 
     private var browseContent: some View {
         VStack(spacing: 0) {
+            if showsChips {
+                chipRow
+            }
             if loading && rooms.isEmpty {
                 ProgressView("正在加载")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -250,12 +302,41 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 22)
-                    .padding(.top, 8)
+                    .padding(.top, 4)
                     .padding(.bottom, 28)
                 }
             }
         }
         .background(WhiteTheme.canvas)
+    }
+
+    private var chipRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(chips) { item in
+                    Button {
+                        chip = item
+                        searching = false
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
+                            .foregroundStyle(chip == item ? Color.white : WhiteTheme.text)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(chip == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 2)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private var showsChips: Bool {
+        !searching && (rail == .home || rail == .live)
     }
 
     private var chips: [CategoryChip] {
@@ -275,15 +356,14 @@ struct RootView: View {
         chip = .recommend
         searching = false
         searchText = ""
+        selectedRoomID = nil
         if rail == .favorites || rail == .history {
             rail = .home
         }
     }
 
     private func selectRail(_ item: RailItem) {
-        if openedRoom != nil {
-            closeRoom()
-        }
+        selectedRoomID = nil
         rail = item
         searching = false
         searchText = ""
@@ -293,12 +373,26 @@ struct RootView: View {
     }
 
     private func open(_ room: LiveRoom) {
+        if !openedRooms.contains(where: { $0.id == room.id }) {
+            openedRooms.append(room)
+        }
+        selectedRoomID = room.id
         library.remember(room)
-        openedRoom = room
     }
 
-    private func closeRoom() {
-        openedRoom = nil
+    private func selectRoom(_ room: LiveRoom) {
+        selectedRoomID = room.id
+    }
+
+    private func closeTab(_ room: LiveRoom) {
+        openedRooms.removeAll { $0.id == room.id }
+        if selectedRoomID == room.id {
+            selectedRoomID = openedRooms.last?.id
+        }
+    }
+
+    private func returnToBrowse() {
+        selectedRoomID = nil
     }
 
     private func loadCategories() async {
@@ -354,6 +448,7 @@ struct RootView: View {
 
     private func search() async {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        selectedRoomID = nil
         guard !keyword.isEmpty else {
             searching = false
             await reload()
@@ -376,10 +471,24 @@ struct RootView: View {
     private func runScreenshotDemoIfNeeded() async {
         guard ScreenshotDemo.enabled else { return }
         for _ in 0..<40 {
-            if !rooms.isEmpty { break }
+            if rooms.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let liveRooms = rooms.filter(\.isLive)
+        let first = liveRooms.first ?? rooms.first
+        let second = liveRooms.dropFirst().first ?? rooms.dropFirst().first
+        if let first {
+            open(first)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            returnToBrowse()
+        }
+        if let second {
+            open(second)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            returnToBrowse()
+        }
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
         ScreenshotDemo.capture(named: "01-browse.png")
         try? await Task.sleep(nanoseconds: 400_000_000)
         forcedTooltip = .favorites
@@ -387,8 +496,8 @@ struct RootView: View {
         ScreenshotDemo.capture(named: "03-hover-tooltip.png")
         forcedTooltip = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        if let room = rooms.first(where: { $0.isLive }) ?? rooms.first {
-            open(room)
+        if let first {
+            selectRoom(first)
         }
         try? await Task.sleep(nanoseconds: 14_000_000_000)
         ScreenshotDemo.capture(named: "02-watch.png")

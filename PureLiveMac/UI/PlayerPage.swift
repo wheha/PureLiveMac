@@ -3,7 +3,9 @@ import SwiftUI
 
 struct PlayerPage: View {
     let room: LiveRoom
+    var isActive: Bool = true
     var onBack: () -> Void
+    var onDetail: ((LiveRoom) -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
     @StateObject private var session = PlaybackSession()
     @State private var detail: LiveRoom?
@@ -17,7 +19,9 @@ struct PlayerPage: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             PlayerSurface(session: session)
-            if loading {
+            if !isActive {
+                Color.black
+            } else if loading {
                 ProgressView("正在获取最高画质")
                     .tint(.white)
                     .foregroundStyle(.white)
@@ -29,7 +33,7 @@ struct PlayerPage: View {
                     Button("返回选台", action: leave)
                 }
             }
-            if showControls {
+            if isActive && showControls {
                 controlBar
             }
         }
@@ -40,9 +44,15 @@ struct PlayerPage: View {
         .padding(.bottom, 14)
         .background(WhiteTheme.canvas)
         .onHover { inside in
-            if inside { revealControls() }
+            if inside && isActive { revealControls() }
         }
-        .task { await start() }
+        .task(id: isActive) {
+            if isActive {
+                await start()
+            } else {
+                sleepPlayback()
+            }
+        }
         .onDisappear {
             hideTask?.cancel()
             session.stop()
@@ -166,6 +176,12 @@ struct PlayerPage: View {
         onBack()
     }
 
+    private func sleepPlayback() {
+        hideTask?.cancel()
+        loading = false
+        session.sleep()
+    }
+
     private func start() async {
         loading = true
         errorText = nil
@@ -174,8 +190,17 @@ struct PlayerPage: View {
             let fresh = try await site.detail(for: room)
             detail = fresh
             library.remember(fresh)
+            onDetail?(fresh)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
             guard fresh.isLive else { throw SiteError.message("这个房间当前没有开播") }
             let list = try await site.qualities(for: fresh)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
             qualities = list.sorted { $0.sort > $1.sort }
             guard let best = SiteRegistry.highestQuality(in: qualities) else {
                 throw SiteError.message("没有可用画质")
@@ -186,15 +211,20 @@ struct PlayerPage: View {
             errorText = error.localizedDescription
         }
         loading = false
-        revealControls()
+        if isActive { revealControls() }
     }
 
     private func play(_ quality: LiveQuality) async {
+        guard isActive else { return }
         loading = true
         errorText = nil
         do {
             let site = SiteRegistry.site(for: room.platform)
             let resolution = try await site.resolve(room: detail ?? room, quality: quality)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
             session.play(resolution: resolution)
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
