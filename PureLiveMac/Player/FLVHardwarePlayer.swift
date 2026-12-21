@@ -196,7 +196,7 @@ final class FLVHardwarePlayer: NSObject {
     private func waitUntilReady(_ isReady: () -> Bool) async {
         let deadline = Date().addingTimeInterval(1.5)
         while !isReady(), Date() < deadline, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 4_000_000)
+            try? await Task.sleep(nanoseconds: 20_000_000)
         }
     }
 

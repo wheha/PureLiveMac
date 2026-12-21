@@ -89,6 +89,7 @@ final class PlaybackSession: ObservableObject {
 
     func sleep() {
         stop()
+        mpvPlayer.shutdown()
         statusText = "已休眠"
         decoderText = "停止解码"
     }
@@ -100,14 +101,27 @@ final class PlaybackSession: ObservableObject {
             return
         }
         let line = lines[lineIndex]
-        statusText = "libmpv"
-        decoderText = "正在打开"
-        usesAVPlayer = false
-        usesFLVFallback = false
         guard let url = URL(string: line.url) else {
             handleFailure("播放地址无效")
             return
         }
+        let isHLS = line.format == .hls || line.url.lowercased().contains(".m3u8")
+        // On this VM the paravirtual GPU cannot use libmpv's GPU output, so the
+        // software renderer converts every frame on the CPU and hitches the
+        // main thread. Prefer the system hardware display path here. Real Macs
+        // still start with libmpv gpu-next.
+        if mpvPlayer.usesSoftwareRenderer {
+            if isHLS {
+                playHLSFallback(line, url: url)
+            } else {
+                playFLVFallback(line, url: url)
+            }
+            return
+        }
+        statusText = "libmpv"
+        decoderText = "正在打开"
+        usesAVPlayer = false
+        usesFLVFallback = false
         let generation = playGeneration
         mpvPlayer.play(url: url, headers: line.headers)
         applyTransport()

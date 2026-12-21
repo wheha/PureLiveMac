@@ -14,6 +14,17 @@ struct WindowChromeInstaller: NSViewRepresentable {
 
     static func apply(to window: NSWindow?) {
         guard let window else { return }
+        if window.titleVisibility == .hidden,
+           window.titlebarAppearsTransparent,
+           window.styleMask.contains(.fullSizeContentView),
+           window.backgroundColor == .white,
+           window.toolbar == nil {
+            if ScreenshotDemo.enabled {
+                window.setContentSize(NSSize(width: 1280, height: 800))
+                window.center()
+            }
+            return
+        }
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.styleMask.insert(.fullSizeContentView)

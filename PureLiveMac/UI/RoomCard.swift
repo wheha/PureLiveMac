@@ -85,30 +85,16 @@ struct RoomCard: View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                AsyncImage(url: URL(string: room.cover)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        WhiteTheme.chip
-                    }
-                }
+                CachedRemoteImage(url: URL(string: room.cover))
             }
             .clipped()
             .opacity(room.isLive ? 1 : 0.72)
     }
 
     private var avatar: some View {
-        AsyncImage(url: URL(string: room.avatar)) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().scaledToFill()
-            default:
-                WhiteTheme.chip
-            }
-        }
-        .frame(width: 32, height: 32)
-        .clipShape(Circle())
+        CachedRemoteImage(url: URL(string: room.avatar))
+            .frame(width: 32, height: 32)
+            .clipShape(Circle())
     }
 
     private var watchingLabel: String {
@@ -122,5 +108,56 @@ struct RoomCard: View {
         }
         if !room.area.isEmpty { return room.area }
         return room.platform.title
+    }
+}
+
+private struct CachedRemoteImage: View {
+    let url: URL?
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                WhiteTheme.chip
+            }
+        }
+        .task(id: url?.absoluteString) {
+            image = await RemoteImageCache.shared.image(for: url)
+        }
+    }
+}
+
+private actor RemoteImageCache {
+    static let shared = RemoteImageCache()
+    private var memory: [String: NSImage] = [:]
+    private var inflight: [String: Task<NSImage?, Never>] = [:]
+
+    func image(for url: URL?) async -> NSImage? {
+        guard let url else { return nil }
+        let key = url.absoluteString
+        if let cached = memory[key] { return cached }
+        if let task = inflight[key] { return await task.value }
+        let task = Task<NSImage?, Never> {
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                return NSImage(data: data)
+            } catch {
+                return nil
+            }
+        }
+        inflight[key] = task
+        let image = await task.value
+        inflight[key] = nil
+        if let image {
+            memory[key] = image
+            if memory.count > 180 {
+                memory.removeValue(forKey: memory.keys.first ?? key)
+            }
+        }
+        return image
     }
 }

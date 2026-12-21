@@ -31,10 +31,14 @@ final class MPVLivePlayer {
     private var renderRetained = false
     private var stopping = false
     private var currentURL: String?
-    private var softwarePointer: UnsafeMutableRawPointer?
+    private var hwdecRetryCount = 0
+    private var softwareBuffers: [UnsafeMutableRawPointer] = []
+    private var softwareFront = 0
     private var softwareStride = 0
     private var softwareWidth = 0
     private var softwareHeight = 0
+    private var renderInFlight = false
+    private var renderAgain = false
 
     init() {
         let deviceName = MTLCreateSystemDefaultDevice()?.name ?? ""
@@ -43,9 +47,10 @@ final class MPVLivePlayer {
         metalLayer.backgroundColor = NSColor.black.cgColor
         metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         softwareLayer.backgroundColor = NSColor.black.cgColor
-        softwareLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        softwareLayer.contentsScale = 1
         softwareLayer.contentsGravity = .resizeAspect
         softwareLayer.isOpaque = true
+        softwareLayer.drawsAsynchronously = true
     }
 
     deinit {
@@ -57,11 +62,14 @@ final class MPVLivePlayer {
         isReady = false
         hwdecCurrent = ""
         videoCodec = ""
+        hwdecRetryCount = 0
         decoderText = "正在打开"
         publishStatus()
         do {
             try ensureStarted()
             applyHeaders(headers)
+            setProperty("vid", "auto")
+            setProperty("aid", "auto")
             currentURL = url.absoluteString
             command("loadfile", args: [url.absoluteString, "replace"])
         } catch {
@@ -73,7 +81,15 @@ final class MPVLivePlayer {
         stopping = true
         currentURL = nil
         isReady = false
+        renderQueue.async { [weak self] in
+            self?.renderAgain = false
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.softwareLayer.contents = nil
+        }
         guard mpv != nil else { return }
+        setProperty("vid", "no")
+        setProperty("aid", "no")
         command("stop", checkForErrors: false)
     }
 
@@ -93,13 +109,22 @@ final class MPVLivePlayer {
     func shutdown() {
         stopping = true
         currentURL = nil
-        guard let handle = mpv else { return }
+        isReady = false
+        guard let handle = mpv else {
+            DispatchQueue.main.async { [weak self] in
+                self?.softwareLayer.contents = nil
+            }
+            releaseSoftwareBuffers()
+            return
+        }
         command("quit", checkForErrors: false)
         mpv_set_wakeup_callback(handle, nil, nil)
         if let renderContext {
             mpv_render_context_set_update_callback(renderContext, nil, nil)
             renderQueue.sync {
                 mpv_render_context_free(renderContext)
+                self.renderInFlight = false
+                self.renderAgain = false
             }
             self.renderContext = nil
         }
@@ -117,10 +142,10 @@ final class MPVLivePlayer {
             Unmanaged.passUnretained(self).release()
             renderRetained = false
         }
-        if let softwarePointer {
-            free(softwarePointer)
-            self.softwarePointer = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.softwareLayer.contents = nil
         }
+        releaseSoftwareBuffers()
     }
 
     static func headerFields(from headers: [String: String]) -> String {
@@ -159,6 +184,7 @@ final class MPVLivePlayer {
         setOption("config", "no")
         setOption("osc", "no")
         setOption("osd-level", "0")
+        setOption("osd-bar", "no")
         setOption("input-default-bindings", "no")
         setOption("input-vo-keyboard", "no")
         setOption("ytdl", "no")
@@ -168,8 +194,13 @@ final class MPVLivePlayer {
         setOption("terminal", "no")
         setOption("msg-level", "all=no")
         setOption("load-scripts", "no")
+        setOption("load-stats-overlay", "no")
+        setOption("load-console", "no")
+        setOption("load-osd-console", "no")
+        setOption("load-auto-profiles", "no")
+        setOption("load-select", "no")
         applyVideoOutput()
-        setOption("hwdec", "videotoolbox,videotoolbox-copy")
+        applyHardwareDecode()
         setOption("hwdec-codecs", "all")
         setOption("profile", "low-latency")
         setOption("cache", "yes")
@@ -182,7 +213,11 @@ final class MPVLivePlayer {
         setOption("network-timeout", "15")
         setOption("video-latency-hacks", "yes")
         setOption("interpolation", "no")
+        setOption("framedrop", "vo")
         setOption("audio-pitch-correction", "yes")
+        if usesSoftwareRenderer {
+            setOption("sws-scaler", "fast-bilinear")
+        }
 
         if !forceHeadless && !usesSoftwareRenderer {
             var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(metalLayer).toOpaque()))
@@ -211,6 +246,10 @@ final class MPVLivePlayer {
             let player = Unmanaged<MPVLivePlayer>.fromOpaque(context).takeUnretainedValue()
             player.readEvents()
         }, retained.toOpaque())
+    }
+
+    private func applyHardwareDecode() {
+        setOption("hwdec", "videotoolbox,videotoolbox-copy")
     }
 
     private func applyVideoOutput() {
@@ -253,71 +292,121 @@ final class MPVLivePlayer {
 
     private func renderSoftwareFrame() {
         renderQueue.async { [weak self] in
-            guard let self, let renderContext = self.renderContext, !self.stopping else { return }
-            _ = mpv_render_context_update(renderContext)
-            let scale = self.softwareLayer.contentsScale
-            let width = max(Int(self.softwareLayer.bounds.width * scale), 2)
-            let height = max(Int(self.softwareLayer.bounds.height * scale), 2)
-            self.ensureSoftwareBuffer(width: width, height: height)
-            guard let pointer = self.softwarePointer else { return }
-
-            var size: [Int32] = [Int32(width), Int32(height)]
-            var strideValue = self.softwareStride
-            let format = strdup("rgb0")
-            defer { free(format) }
-            let rendered: Int32 = size.withUnsafeMutableBufferPointer { sizePtr in
-                var params = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: sizePtr.baseAddress),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: format),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: &strideValue),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: pointer),
-                    mpv_render_param(),
-                ]
-                return mpv_render_context_render(renderContext, &params)
+            guard let self, self.renderContext != nil, !self.stopping else { return }
+            if self.renderInFlight {
+                self.renderAgain = true
+                return
             }
-            guard rendered >= 0 else { return }
-
-            let byteCount = self.softwareStride * height
-            let data = Data(bytes: pointer, count: byteCount)
-            guard let provider = CGDataProvider(data: data as CFData) else { return }
-            let image = CGImage(
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: self.softwareStride,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: true,
-                intent: .defaultIntent
-            )
-            DispatchQueue.main.async {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                self.softwareLayer.contents = image
-                CATransaction.commit()
-            }
+            self.renderInFlight = true
+            defer { self.renderInFlight = false }
+            repeat {
+                self.renderAgain = false
+                self.drawSoftwareFrame()
+            } while self.renderAgain && !self.stopping && self.renderContext != nil
         }
     }
 
-    private func ensureSoftwareBuffer(width: Int, height: Int) {
+    private func drawSoftwareFrame() {
+        guard let renderContext, !stopping else { return }
+        _ = mpv_render_context_update(renderContext)
+        let size = softwareRenderSize()
+        ensureSoftwareBuffers(width: size.width, height: size.height)
+        softwareFront = (softwareFront + 1) % max(softwareBuffers.count, 1)
+        guard softwareBuffers.indices.contains(softwareFront) else { return }
+        let pointer = softwareBuffers[softwareFront]
+
+        var sizeValues: [Int32] = [Int32(size.width), Int32(size.height)]
+        var strideValue = softwareStride
+        let format = strdup("rgb0")
+        defer { free(format) }
+        let rendered: Int32 = sizeValues.withUnsafeMutableBufferPointer { sizePtr in
+            var params = [
+                mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: sizePtr.baseAddress),
+                mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: format),
+                mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: &strideValue),
+                mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: pointer),
+                mpv_render_param(),
+            ]
+            return mpv_render_context_render(renderContext, &params)
+        }
+        guard rendered >= 0 else { return }
+
+        let width = size.width
+        let height = size.height
+        let stride = softwareStride
+        let byteCount = stride * height
+        let data = Data(bytes: pointer, count: byteCount)
+        guard let image = makeSoftwareImage(data: data, width: width, height: height, stride: stride) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.stopping else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.softwareLayer.contents = image
+            CATransaction.commit()
+        }
+    }
+
+    private func softwareRenderSize() -> (width: Int, height: Int) {
+        if let handle = mpv {
+            let videoWidth = intProperty("dwidth", handle: handle) ?? intProperty("width", handle: handle) ?? 0
+            let videoHeight = intProperty("dheight", handle: handle) ?? intProperty("height", handle: handle) ?? 0
+            if videoWidth >= 2, videoHeight >= 2 {
+                return (videoWidth, videoHeight)
+            }
+        }
+        let scale = softwareLayer.contentsScale == 0 ? 1 : softwareLayer.contentsScale
+        let width = max(Int(softwareLayer.bounds.width * scale), 2)
+        let height = max(Int(softwareLayer.bounds.height * scale), 2)
+        return (width, height)
+    }
+
+    private func makeSoftwareImage(data: Data, width: Int, height: Int, stride: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: stride,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    private func ensureSoftwareBuffers(width: Int, height: Int) {
         let stride = ((width * 4 + 63) / 64) * 64
-        if softwarePointer != nil, softwareWidth == width, softwareHeight == height, softwareStride == stride {
+        if softwareBuffers.count == 1, softwareWidth == width, softwareHeight == height, softwareStride == stride {
             return
         }
-        if let softwarePointer {
-            free(softwarePointer)
-            self.softwarePointer = nil
+        releaseSoftwareBuffers()
+        var allocated: [UnsafeMutableRawPointer] = []
+        for _ in 0..<1 {
+            var pointer: UnsafeMutableRawPointer?
+            let status = posix_memalign(&pointer, 64, stride * height)
+            guard status == 0, let pointer else {
+                allocated.forEach { free($0) }
+                return
+            }
+            allocated.append(pointer)
         }
-        var pointer: UnsafeMutableRawPointer?
-        let status = posix_memalign(&pointer, 64, stride * height)
-        guard status == 0 else { return }
-        softwarePointer = pointer
+        softwareBuffers = allocated
         softwareStride = stride
         softwareWidth = width
         softwareHeight = height
+        softwareFront = 0
+    }
+
+    private func releaseSoftwareBuffers() {
+        softwareBuffers.forEach { free($0) }
+        softwareBuffers = []
+        softwareStride = 0
+        softwareWidth = 0
+        softwareHeight = 0
+        softwareFront = 0
     }
 
     private func applyHeaders(_ headers: [String: String]) {
@@ -373,8 +462,20 @@ final class MPVLivePlayer {
         if !hwdec.isEmpty {
             isReady = true
         }
+        retryHardwareDecodeIfNeeded(hwdec: hwdec, handle: handle)
         decoderText = Self.decoderDescription(hwdec: hwdec, codec: codec)
         publishStatus()
+    }
+
+    private func retryHardwareDecodeIfNeeded(hwdec: String, handle: OpaquePointer) {
+        let lowered = hwdec.lowercased()
+        guard currentURL != nil, !stopping else { return }
+        guard lowered == "no" || lowered == "none" else { return }
+        guard hwdecRetryCount < 2 else { return }
+        hwdecRetryCount += 1
+        let value = hwdecRetryCount == 1 ? "videotoolbox" : "videotoolbox-copy"
+        _ = mpv_set_property_string(handle, "hwdec", value)
+        NSLog("libmpv: retry hardware decode with %@ (was %@)", value, hwdec)
     }
 
     private func publishStatus() {
@@ -409,6 +510,13 @@ final class MPVLivePlayer {
         guard let cString = mpv_get_property_string(handle, name) else { return nil }
         defer { mpv_free(cString) }
         return String(cString: cString)
+    }
+
+    private func intProperty(_ name: String, handle: OpaquePointer) -> Int? {
+        var value: Int64 = 0
+        let status = mpv_get_property(handle, name, MPV_FORMAT_INT64, &value)
+        guard status >= 0, value > 0 else { return nil }
+        return Int(value)
     }
 
     private func command(_ command: String, args: [String] = [], checkForErrors: Bool = true) {

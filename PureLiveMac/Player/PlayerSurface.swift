@@ -2,7 +2,9 @@ import AVFoundation
 import SwiftUI
 
 struct PlayerSurface: NSViewRepresentable {
-    @ObservedObject var session: PlaybackSession
+    let session: PlaybackSession
+    var usesAVPlayer: Bool
+    var usesFLVFallback: Bool
 
     func makeNSView(context: Context) -> PlayerNSView {
         let view = PlayerNSView()

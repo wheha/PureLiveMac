@@ -88,9 +88,9 @@ struct RootView: View {
 
     private var content: some View {
         ZStack {
-            browseContent
-                .opacity(watching ? 0 : 1)
-                .allowsHitTesting(!watching)
+            if !watching {
+                browseContent
+            }
 
             ForEach(openedRooms) { room in
                 PlayerPage(

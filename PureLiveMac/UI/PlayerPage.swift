@@ -16,17 +16,25 @@ struct PlayerPage: View {
     @State private var errorText: String?
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
+    @State private var lastResolution: PlayResolution?
+    @State private var lastQuality: LiveQuality?
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            PlayerSurface(session: session)
-            if !isActive {
+            if isActive {
+                PlayerSurface(
+                    session: session,
+                    usesAVPlayer: session.usesAVPlayer,
+                    usesFLVFallback: session.usesFLVFallback
+                )
+            } else {
                 Color.black
-            } else if loading {
+            }
+            if isActive && loading {
                 ProgressView("正在获取最高画质")
                     .tint(.white)
                     .foregroundStyle(.white)
-            } else if let errorText = errorText ?? session.errorText {
+            } else if isActive, let errorText = errorText ?? session.errorText {
                 VStack(spacing: 10) {
                     Text(errorText)
                         .foregroundStyle(.white)
@@ -189,8 +197,15 @@ struct PlayerPage: View {
     }
 
     private func start() async {
-        loading = true
         errorText = nil
+        if let lastResolution, let lastQuality {
+            selectedQuality = lastQuality
+            session.play(resolution: lastResolution)
+            loading = false
+            revealControls()
+        } else {
+            loading = true
+        }
         do {
             let site = SiteRegistry.site(for: room.platform)
             let fresh = try await site.detail(for: room)
@@ -232,6 +247,8 @@ struct PlayerPage: View {
                 return
             }
             session.play(resolution: resolution)
+            lastResolution = resolution
+            lastQuality = quality
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
             }
