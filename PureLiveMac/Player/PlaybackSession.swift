@@ -49,6 +49,13 @@ final class PlaybackSession: ObservableObject {
         }
     }
 
+    func sleep() {
+        stop()
+        statusText = "已休眠"
+        decoderText = "已停止解码"
+        errorText = nil
+    }
+
     var usesAVPlayer: Bool {
         guard lines.indices.contains(lineIndex) else { return false }
         return lines[lineIndex].format == .hls

@@ -21,6 +21,17 @@
 		0000000000000000000000D5 /* DouyinSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* DouyinSite.swift */; };
 		0000000000000000000000D3 /* PlayerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006F /* PlayerPage.swift */; };
 		0000000000000000000000D4 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000070 /* RootView.swift */; };
+		0000000000000000000000E0 /* ChromeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* ChromeTheme.swift */; };
+		0000000000000000000000E1 /* WindowChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* WindowChrome.swift */; };
+		0000000000000000000000E2 /* RoomCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082 /* RoomCard.swift */; };
+		0000000000000000000000E3 /* CoverWall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083 /* CoverWall.swift */; };
+		0000000000000000000000E4 /* ChromeBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* ChromeBar.swift */; };
+		0000000000000000000000E5 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000085 /* SidebarView.swift */; };
+		0000000000000000000000E6 /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000086 /* ScreenshotDemo.swift */; };
+		0000000000000000000000E7 /* IconRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000087 /* IconRail.swift */; };
+		0000000000000000000000E8 /* PlatformColumn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000088 /* PlatformColumn.swift */; };
+		0000000000000000000000E9 /* SidebarPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000089 /* SidebarPanel.swift */; };
+		0000000000000000000000EA /* SettingsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000008A /* SettingsPanel.swift */; };
 		000000000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* Assets.xcassets */; };
 		00000000000000000000012D /* QualitySelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012C /* QualitySelectionTests.swift */; };
 		00000000000000000000012F /* SiteResolveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* SiteResolveTests.swift */; };
@@ -61,6 +72,16 @@
 		000000000000000000000075 /* DouyinSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyinSite.swift; sourceTree = "<group>"; };
 		00000000000000000000006F /* PlayerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerPage.swift; sourceTree = "<group>"; };
 		000000000000000000000070 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		000000000000000000000080 /* ChromeTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeTheme.swift; sourceTree = "<group>"; };
+		000000000000000000000081 /* WindowChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowChrome.swift; sourceTree = "<group>"; };
+		000000000000000000000082 /* RoomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCard.swift; sourceTree = "<group>"; };
+		000000000000000000000083 /* CoverWall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverWall.swift; sourceTree = "<group>"; };
+		000000000000000000000084 /* ChromeBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeBar.swift; sourceTree = "<group>"; };
+		000000000000000000000086 /* ScreenshotDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDemo.swift; sourceTree = "<group>"; };
+		000000000000000000000087 /* IconRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconRail.swift; sourceTree = "<group>"; };
+		000000000000000000000088 /* PlatformColumn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformColumn.swift; sourceTree = "<group>"; };
+		000000000000000000000089 /* SidebarPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarPanel.swift; sourceTree = "<group>"; };
+		00000000000000000000008A /* SettingsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPanel.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		000000000000000000000015 /* PureLiveMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PureLiveMac.entitlements; sourceTree = "<group>"; };
@@ -143,10 +164,20 @@
 		00000000000000000000000A /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000084 /* ChromeBar.swift */,
+				000000000000000000000080 /* ChromeTheme.swift */,
+				000000000000000000000083 /* CoverWall.swift */,
+				000000000000000000000087 /* IconRail.swift */,
+				000000000000000000000088 /* PlatformColumn.swift */,
 				00000000000000000000006F /* PlayerPage.swift */,
+				000000000000000000000082 /* RoomCard.swift */,
 				000000000000000000000070 /* RootView.swift */,
 				000000000000000000000079 /* LoginWebView.swift */,
 				00000000000000000000007A /* AccountSheet.swift */,
+				000000000000000000000086 /* ScreenshotDemo.swift */,
+				00000000000000000000008A /* SettingsPanel.swift */,
+				000000000000000000000089 /* SidebarPanel.swift */,
+				000000000000000000000081 /* WindowChrome.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -259,6 +290,16 @@
 				0000000000000000000000D5 /* DouyinSite.swift in Sources */,
 				0000000000000000000000D3 /* PlayerPage.swift in Sources */,
 				0000000000000000000000D4 /* RootView.swift in Sources */,
+				0000000000000000000000E0 /* ChromeTheme.swift in Sources */,
+				0000000000000000000000E1 /* WindowChrome.swift in Sources */,
+				0000000000000000000000E2 /* RoomCard.swift in Sources */,
+				0000000000000000000000E3 /* CoverWall.swift in Sources */,
+				0000000000000000000000E4 /* ChromeBar.swift in Sources */,
+				0000000000000000000000E6 /* ScreenshotDemo.swift in Sources */,
+				0000000000000000000000E7 /* IconRail.swift in Sources */,
+				0000000000000000000000E8 /* PlatformColumn.swift in Sources */,
+				0000000000000000000000E9 /* SidebarPanel.swift in Sources */,
+				0000000000000000000000EA /* SettingsPanel.swift in Sources */,
 				0000000000000000000000D6 /* CookieSupport.swift in Sources */,
 				0000000000000000000000D7 /* AccountStore.swift in Sources */,
 				0000000000000000000000D8 /* BilibiliQRLogin.swift in Sources */,

@@ -54,6 +54,22 @@ struct LiveRoom: Identifiable, Hashable, Codable {
     var status: LiveStatus
 
     var isLive: Bool { status == .live || status == .carousel }
+
+    var statusTitle: String {
+        switch status {
+        case .live: return "直播中"
+        case .offline: return "未开播"
+        case .carousel: return "轮播中"
+        case .unknown: return ""
+        }
+    }
+
+    var tabTitle: String {
+        let name = nick.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "直播间" : trimmed
+    }
 }
 
 enum StreamFormat: String, Codable {
