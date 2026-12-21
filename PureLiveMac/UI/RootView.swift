@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var accounts: AccountStore
     @State private var rail: RailItem = .explore
     @State private var selection: SidebarItem = .recommend(.bilibili)
     @State private var lastPlatform: LivePlatform = .bilibili
@@ -19,6 +20,7 @@ struct RootView: View {
     @State private var selectedRoomID: String?
     @State private var liveDetails: [String: LiveRoom] = [:]
     @State private var showSettings = false
+    @State private var showAccounts = false
     @State private var platformColumnCollapsed = false
     @State private var forcedRailTooltip: RailItem?
 
@@ -67,9 +69,20 @@ struct RootView: View {
                     Color.black.opacity(0.35)
                         .ignoresSafeArea()
                         .onTapGesture { showSettings = false }
-                    SettingsPanel { showSettings = false }
+                    SettingsPanel(
+                        onClose: { showSettings = false },
+                        onLogin: {
+                            showSettings = false
+                            showAccounts = true
+                        }
+                    )
+                    .environmentObject(accounts)
                 }
             }
+        }
+        .sheet(isPresented: $showAccounts) {
+            AccountSheet()
+                .environmentObject(accounts)
         }
         .task { await loadCategories() }
         .task(id: selection) {

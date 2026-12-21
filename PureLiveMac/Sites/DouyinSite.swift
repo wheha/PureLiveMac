@@ -390,8 +390,14 @@ final class DouyinSite: LiveSite {
             "Referer": referer,
             "Authority": "live.douyin.com",
         ]
-        if !cookie.isEmpty { headers["Cookie"] = cookie }
+        let merged = CookieSupport.merge(cookie, AccountStore.shared.cookie(for: .douyin))
+        if !merged.isEmpty { headers["Cookie"] = merged }
         return headers
+    }
+
+    func resetSession() {
+        cookie = ""
+        snapshots = [:]
     }
 
     private func anonymousCookie(from response: HTTPURLResponse) -> String {

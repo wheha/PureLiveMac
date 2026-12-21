@@ -4,6 +4,7 @@ struct PlayerPage: View {
     let room: LiveRoom
     var isActive: Bool = true
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var accounts: AccountStore
     @StateObject private var session = PlaybackSession()
     @State private var detail: LiveRoom?
     @State private var qualities: [LiveQuality] = []
@@ -45,6 +46,10 @@ struct PlayerPage: View {
             } else {
                 sleepPlayback()
             }
+        }
+        .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
+            guard isActive else { return }
+            Task { await start() }
         }
         .onDisappear { session.stop() }
     }
@@ -110,6 +115,7 @@ struct PlayerPage: View {
         } else if current.status == .offline {
             parts.append("未开播")
         }
+        parts.append(accounts.isLoggedIn(current.platform) ? "已登录" : "未登录")
         if !current.watching.isEmpty {
             parts.append(current.watching)
         }

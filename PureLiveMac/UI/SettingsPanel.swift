@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct SettingsPanel: View {
+    @EnvironmentObject private var accounts: AccountStore
     let onClose: () -> Void
+    let onLogin: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -19,7 +21,7 @@ struct SettingsPanel: View {
                 Text("账号")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ChromeTheme.text)
-                Text("登录放在设置里。当前还没有登录，未登录也可以看推荐和直播。")
+                Text("登录放在设置里。登录后会按该账号实际能拿到的最高画质取流。未登录也可以看推荐和直播。")
                     .font(.system(size: 12))
                     .foregroundStyle(ChromeTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -29,17 +31,17 @@ struct SettingsPanel: View {
                         Text(platform.title)
                             .foregroundStyle(ChromeTheme.text)
                         Spacer()
-                        Text("未登录")
+                        Text(accounts.isLoggedIn(platform) ? "已登录" : "未登录")
                             .foregroundStyle(ChromeTheme.faint)
-                        Button("登录") {}
-                            .buttonStyle(.plain)
-                            .foregroundStyle(ChromeTheme.accent)
-                            .disabled(true)
-                            .help("登录会在后续接入")
                     }
                     .font(.system(size: 12))
                     .padding(.vertical, 4)
                 }
+
+                Button("管理登录", action: onLogin)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(ChromeTheme.accent)
+                    .font(.system(size: 12, weight: .medium))
             }
             .padding(14)
             .background(Color.white.opacity(0.04))
@@ -48,7 +50,7 @@ struct SettingsPanel: View {
             Spacer()
         }
         .padding(20)
-        .frame(width: 360, height: 340)
+        .frame(width: 360, height: 360)
         .background(ChromeTheme.sidebar)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
