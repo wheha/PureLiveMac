@@ -16,6 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+
       - name: Resolve packages
         run: xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -resolvePackageDependencies
 

@@ -116,8 +116,11 @@ final class MPVPlaybackTests: XCTestCase {
     private func makeSampleVideo() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("purelive-mpv-sample.mp4")
         try? FileManager.default.removeItem(at: url)
+        guard let ffmpeg = Self.ffmpegURL() else {
+            throw XCTSkip("本机没有可用的 ffmpeg，无法生成 libmpv 样片")
+        }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
+        process.executableURL = ffmpeg
         process.arguments = [
             "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30",
             "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000",
@@ -132,6 +135,34 @@ final class MPVPlaybackTests: XCTestCase {
             throw XCTSkip("本机没有可用的 ffmpeg，无法生成 libmpv 样片")
         }
         return url
+    }
+
+    private static func ffmpegURL() -> URL? {
+        let candidates = [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        let which = Process()
+        which.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        which.arguments = ["ffmpeg"]
+        let pipe = Pipe()
+        which.standardOutput = pipe
+        which.standardError = FileHandle.nullDevice
+        do {
+            try which.run()
+            which.waitUntilExit()
+        } catch {
+            return nil
+        }
+        guard which.terminationStatus == 0 else { return nil }
+        let path = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !path.isEmpty, FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        return URL(fileURLWithPath: path)
     }
 }
 
