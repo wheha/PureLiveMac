@@ -93,7 +93,6 @@ final class FLVHardwarePlayer: NSObject {
         let stream = HTTPByteStream()
         do {
             var buffer = Data()
-            var offset = 0
             var headerParsed = false
             for try await chunk in stream.chunks(url: url, headers: headers) {
                 if Task.isCancelled {
@@ -102,22 +101,17 @@ final class FLVHardwarePlayer: NSObject {
                 }
                 buffer.append(chunk)
                 if !headerParsed {
-                    guard buffer.count - offset >= 13 else { continue }
-                    let start = buffer.startIndex
-                    guard buffer[start + offset] == 0x46, buffer[start + offset + 1] == 0x4c, buffer[start + offset + 2] == 0x56 else {
+                    guard buffer.count >= 13 else { continue }
+                    guard buffer.starts(with: Data("FLV".utf8)) else {
                         stream.cancel()
                         await fail("返回的不是 FLV 直播流")
                         return
                     }
-                    offset += 13
+                    buffer.removeSubrange(0..<13)
                     headerParsed = true
                 }
-                while let tag = popTag(from: buffer, offset: &offset) {
+                while let tag = popTag(from: &buffer) {
                     try await handle(tag)
-                }
-                if offset > 256 * 1024 {
-                    buffer.removeSubrange(0..<offset)
-                    offset = 0
                 }
             }
             if !Task.isCancelled {
@@ -131,16 +125,15 @@ final class FLVHardwarePlayer: NSObject {
         }
     }
 
-    private func popTag(from buffer: Data, offset: inout Int) -> FLVTag? {
-        guard buffer.count - offset >= 11 else { return nil }
-        let start = buffer.startIndex
-        let type = buffer[start + offset]
-        let size = int24(buffer, offset + 1)
+    private func popTag(from buffer: inout Data) -> FLVTag? {
+        guard buffer.count >= 11 else { return nil }
+        let type = buffer[buffer.startIndex]
+        let size = int24(buffer, 1)
         let total = 11 + size + 4
-        guard buffer.count - offset >= total else { return nil }
-        let timestamp = int24(buffer, offset + 4) | (Int(buffer[start + offset + 7]) << 24)
-        let payload = buffer.subdata(in: (start + offset + 11)..<(start + offset + 11 + size))
-        offset += total
+        guard buffer.count >= total else { return nil }
+        let timestamp = int24(buffer, 4) | (Int(buffer[buffer.startIndex + 7]) << 24)
+        let payload = buffer.subdata(in: (buffer.startIndex + 11)..<(buffer.startIndex + 11 + size))
+        buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + total))
         return FLVTag(type: type, timestamp: timestamp, payload: payload)
     }
 
