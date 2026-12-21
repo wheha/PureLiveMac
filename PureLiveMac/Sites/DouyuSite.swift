@@ -60,7 +60,7 @@ final class DouyuSite: LiveSite {
         guard JSONBox.int(root["error"]) == 0 else {
             throw SiteError.message(JSONBox.string(root["msg"]))
         }
-        return JSONBox.array(JSONBox.dict(root["data"])["relateShow"]).map { item in
+        let mapped = JSONBox.array(JSONBox.dict(root["data"])["relateShow"]).map { item in
             let row = JSONBox.dict(item)
             let live = JSONBox.int(row["isLive"]) == 1 && JSONBox.int(row["roomType"]) == 0
             return LiveRoom(
@@ -75,6 +75,7 @@ final class DouyuSite: LiveSite {
                 status: live ? .live : .offline
             )
         }
+        return SearchRanking.preferStreamerName(mapped, keyword: keyword)
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {

@@ -52,6 +52,30 @@ final class SiteResolveTests: XCTestCase {
         XCTAssertFalse(room.nick.isEmpty)
     }
 
+    func testSearchRankingPrefersStreamerNameOverRoomTitle() {
+        let nameHit = LiveRoom(
+            platform: .bilibili, roomId: "1", title: "今晚唱歌", nick: "爱晓青呀",
+            cover: "", avatar: "", watching: "", area: "", status: .live
+        )
+        let titleHit = LiveRoom(
+            platform: .bilibili, roomId: "2", title: "爱晓青呀粉丝房", nick: "路人主播",
+            cover: "", avatar: "", watching: "", area: "", status: .live
+        )
+        let ranked = SearchRanking.preferStreamerName([titleHit, nameHit], keyword: "爱晓青呀")
+        XCTAssertEqual(ranked.map(\.roomId), ["1", "2"])
+    }
+
+    func testBilibiliNameSearchFindsKnownStreamer() async throws {
+        let site = BilibiliSite()
+        let rooms = try await site.search("爱晓青呀", page: 1)
+        let match = try XCTUnwrap(rooms.first { $0.nick.contains("爱晓青呀") || $0.roomId == "32619574" })
+        XCTAssertEqual(match.roomId, "32619574")
+        XCTAssertTrue(match.nick.contains("爱晓青呀"))
+        if let first = rooms.first {
+            XCTAssertTrue(first.nick.contains("爱晓青呀") || first.roomId == "32619574")
+        }
+    }
+
     func testHuyaHighestQualityResolvesPlayableLine() async throws {
         let site = HuyaSite()
         let rooms = try await site.recommend(page: 1)

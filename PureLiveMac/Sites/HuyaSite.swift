@@ -55,7 +55,7 @@ final class HuyaSite: LiveSite {
             headers: ["User-Agent": mobileUA, "Referer": "https://www.huya.com/"]
         )
         let docs = JSONBox.array(JSONBox.dict(JSONBox.dict(JSONBox.dict(json)["response"])["3"])["docs"])
-        return docs.map { item in
+        let mapped = docs.map { item in
             let row = JSONBox.dict(item)
             let live = JSONBox.int(row["gameLiveOn"]) == 1 || JSONBox.string(row["gameLiveOn"]) == "1"
             return LiveRoom(
@@ -70,6 +70,7 @@ final class HuyaSite: LiveSite {
                 status: live ? .live : .offline
             )
         }
+        return SearchRanking.preferStreamerName(mapped, keyword: keyword)
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {

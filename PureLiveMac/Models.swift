@@ -117,3 +117,30 @@ enum SiteError: LocalizedError {
         }
     }
 }
+
+enum SearchRanking {
+    /// Name matches stay ahead of room-title matches. Title hits remain in the
+    /// list after every streamer-name hit.
+    static func preferStreamerName(_ rooms: [LiveRoom], keyword: String) -> [LiveRoom] {
+        let key = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        return rooms.enumerated().sorted { lhs, rhs in
+            let left = score(lhs.element, keyword: key)
+            let right = score(rhs.element, keyword: key)
+            if left != right { return left < right }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    private static func score(_ room: LiveRoom, keyword: String) -> Int {
+        if room.nick.compare(keyword, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            return 0
+        }
+        if room.nick.localizedCaseInsensitiveContains(keyword) {
+            return 1
+        }
+        if room.title.localizedCaseInsensitiveContains(keyword) {
+            return 2
+        }
+        return 3
+    }
+}

@@ -264,7 +264,7 @@ struct RootView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            TextField("搜索直播间或主播", text: $searchText)
+            TextField("搜索主播", text: $searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .onSubmit { Task { await search() } }
@@ -473,8 +473,8 @@ struct RootView: View {
                 found.append(contentsOf: items)
             }
         }
-        rooms = found
-        if found.isEmpty { errorText = "没有搜到直播间" }
+        rooms = SearchRanking.preferStreamerName(found, keyword: keyword)
+        if found.isEmpty { errorText = "没有搜到主播" }
     }
 
     private func runScreenshotDemoIfNeeded() async {
