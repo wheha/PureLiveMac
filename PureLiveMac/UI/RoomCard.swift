@@ -1,3 +1,5 @@
+import AppKit
+import ImageIO
 import SwiftUI
 
 struct RoomCard: View {
@@ -85,14 +87,14 @@ struct RoomCard: View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                CachedRemoteImage(url: URL(string: room.cover))
+                CachedRemoteImage(url: URL(string: room.cover), maxPixel: 480)
             }
             .clipped()
             .opacity(room.isLive ? 1 : 0.72)
     }
 
     private var avatar: some View {
-        CachedRemoteImage(url: URL(string: room.avatar))
+        CachedRemoteImage(url: URL(string: room.avatar), maxPixel: 64)
             .frame(width: 32, height: 32)
             .clipShape(Circle())
     }
@@ -113,6 +115,7 @@ struct RoomCard: View {
 
 private struct CachedRemoteImage: View {
     let url: URL?
+    var maxPixel: Int
     @State private var image: NSImage?
 
     var body: some View {
@@ -120,31 +123,49 @@ private struct CachedRemoteImage: View {
             if let image {
                 Image(nsImage: image)
                     .resizable()
+                    .interpolation(.medium)
                     .scaledToFill()
             } else {
                 WhiteTheme.chip
             }
         }
-        .task(id: url?.absoluteString) {
-            image = await RemoteImageCache.shared.image(for: url)
+        .onAppear {
+            if image == nil {
+                image = RemoteImageCache.shared.cached(url, maxPixel: maxPixel)
+            }
+        }
+        .task(id: "\(url?.absoluteString ?? "")-\(maxPixel)") {
+            if let cached = RemoteImageCache.shared.cached(url, maxPixel: maxPixel) {
+                image = cached
+                return
+            }
+            image = await RemoteImageCache.shared.image(for: url, maxPixel: maxPixel)
         }
     }
 }
 
-private actor RemoteImageCache {
+@MainActor
+private final class RemoteImageCache {
     static let shared = RemoteImageCache()
     private var memory: [String: NSImage] = [:]
     private var inflight: [String: Task<NSImage?, Never>] = [:]
 
-    func image(for url: URL?) async -> NSImage? {
+    func cached(_ url: URL?, maxPixel: Int) -> NSImage? {
         guard let url else { return nil }
-        let key = url.absoluteString
+        return memory[Self.key(url, maxPixel: maxPixel)]
+    }
+
+    func image(for url: URL?, maxPixel: Int) async -> NSImage? {
+        guard let url else { return nil }
+        let key = Self.key(url, maxPixel: maxPixel)
         if let cached = memory[key] { return cached }
         if let task = inflight[key] { return await task.value }
         let task = Task<NSImage?, Never> {
             do {
                 let (data, _) = try await URLSession.shared.data(from: url)
-                return NSImage(data: data)
+                return await Task.detached(priority: .utility) {
+                    Self.thumbnail(from: data, maxPixel: maxPixel)
+                }.value
             } catch {
                 return nil
             }
@@ -154,10 +175,28 @@ private actor RemoteImageCache {
         inflight[key] = nil
         if let image {
             memory[key] = image
-            if memory.count > 180 {
-                memory.removeValue(forKey: memory.keys.first ?? key)
+            if memory.count > 220, let first = memory.keys.first {
+                memory.removeValue(forKey: first)
             }
         }
         return image
+    }
+
+    private static func key(_ url: URL, maxPixel: Int) -> String {
+        "\(url.absoluteString)#\(maxPixel)"
+    }
+
+    nonisolated private static func thumbnail(from data: Data, maxPixel: Int) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 }

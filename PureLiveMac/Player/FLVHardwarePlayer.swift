@@ -49,8 +49,11 @@ final class FLVHardwarePlayer: NSObject {
         task?.cancel()
         task = nil
         synchronizer.rate = 0
+        displayLayer.stopRequestingMediaData()
+        audioRenderer.stopRequestingMediaData()
         displayLayer.flushAndRemoveImage()
         audioRenderer.flush()
+        audioRenderer.volume = 0
         audioClock.reset()
         started = false
         paused = false

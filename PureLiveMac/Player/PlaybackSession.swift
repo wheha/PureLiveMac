@@ -16,8 +16,8 @@ final class PlaybackSession: ObservableObject {
     @Published var usesFLVFallback = false
 
     let mpvPlayer = MPVLivePlayer()
-    let flvPlayer = FLVHardwarePlayer()
-    let avPlayer = AVPlayer()
+    private(set) var flvPlayer = FLVHardwarePlayer()
+    private(set) var avPlayer = AVPlayer()
 
     private(set) var lines: [PlayLine] = []
     private var endObserver: NSObjectProtocol?
@@ -31,6 +31,10 @@ final class PlaybackSession: ObservableObject {
         mpvPlayer.onFailure = { [weak self] message in
             self?.handleFailure(message)
         }
+        bindFLVPlayer()
+    }
+
+    private func bindFLVPlayer() {
         flvPlayer.onStatus = { [weak self] text in
             self?.decoderText = text
         }
@@ -90,6 +94,9 @@ final class PlaybackSession: ObservableObject {
     func sleep() {
         stop()
         mpvPlayer.shutdown()
+        flvPlayer = FLVHardwarePlayer()
+        bindFLVPlayer()
+        avPlayer = AVPlayer()
         statusText = "已休眠"
         decoderText = "停止解码"
     }

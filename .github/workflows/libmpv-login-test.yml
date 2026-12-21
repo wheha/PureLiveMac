@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - cursor/white-ui-libmpv-login-4a0d
+      - cursor/power-reduce-6b31
   pull_request:
     branches:
       - main
+      - cursor/white-ui-libmpv-login-4a0d
   workflow_dispatch:
 
 jobs:
