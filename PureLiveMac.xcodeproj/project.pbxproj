@@ -29,7 +29,13 @@
 		00000000000000000000012D /* QualitySelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012C /* QualitySelectionTests.swift */; };
 		00000000000000000000012F /* SiteResolveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* SiteResolveTests.swift */; };
 		000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* PlaybackSmokeTests.swift */; };
+		0000000000000000000000DC /* CookieSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007C /* CookieSupport.swift */; };
+		0000000000000000000000DD /* AccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007D /* AccountStore.swift */; };
+		0000000000000000000000DE /* BilibiliQRLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007E /* BilibiliQRLogin.swift */; };
+		0000000000000000000000DF /* LoginWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007F /* LoginWebView.swift */; };
+		0000000000000000000000E0 /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* AccountSheet.swift */; };
 		000000000000000000000133 /* AudioTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* AudioTimingTests.swift */; };
+		000000000000000000000137 /* LoginQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000136 /* LoginQualityTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -68,7 +74,13 @@
 		00000000000000000000012C /* QualitySelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualitySelectionTests.swift; sourceTree = "<group>"; };
 		00000000000000000000012E /* SiteResolveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteResolveTests.swift; sourceTree = "<group>"; };
 		000000000000000000000130 /* PlaybackSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSmokeTests.swift; sourceTree = "<group>"; };
+		00000000000000000000007C /* CookieSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CookieSupport.swift; sourceTree = "<group>"; };
+		00000000000000000000007D /* AccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountStore.swift; sourceTree = "<group>"; };
+		00000000000000000000007E /* BilibiliQRLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliQRLogin.swift; sourceTree = "<group>"; };
+		00000000000000000000007F /* LoginWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginWebView.swift; sourceTree = "<group>"; };
+		000000000000000000000080 /* AccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSheet.swift; sourceTree = "<group>"; };
 		000000000000000000000132 /* AudioTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTimingTests.swift; sourceTree = "<group>"; };
+		000000000000000000000136 /* LoginQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginQualityTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -102,6 +114,7 @@
 				000000000000000000000065 /* LibraryStore.swift */,
 				000000000000000000000066 /* Models.swift */,
 				000000000000000000000067 /* PureLiveMacApp.swift */,
+				000000000000000000000081 /* Account */,
 				000000000000000000000008 /* Sites */,
 				000000000000000000000009 /* Player */,
 				00000000000000000000000A /* UI */,
@@ -141,8 +154,20 @@
 			children = (
 				00000000000000000000006F /* PlayerPage.swift */,
 				000000000000000000000070 /* RootView.swift */,
+				00000000000000000000007F /* LoginWebView.swift */,
+				000000000000000000000080 /* AccountSheet.swift */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		000000000000000000000081 /* Account */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000007C /* CookieSupport.swift */,
+				00000000000000000000007D /* AccountStore.swift */,
+				00000000000000000000007E /* BilibiliQRLogin.swift */,
+			);
+			path = Account;
 			sourceTree = "<group>";
 		};
 		00000000000000000000000B /* PureLiveMacTests */ = {
@@ -153,6 +178,7 @@
 				000000000000000000000130 /* PlaybackSmokeTests.swift */,
 				000000000000000000000132 /* AudioTimingTests.swift */,
 				000000000000000000000134 /* MPVPlaybackTests.swift */,
+				000000000000000000000136 /* LoginQualityTests.swift */,
 			);
 			path = PureLiveMacTests;
 			sourceTree = "<group>";
@@ -280,10 +306,15 @@
 				0000000000000000000000D5 /* DouyinSite.swift in Sources */,
 				0000000000000000000000D3 /* PlayerPage.swift in Sources */,
 				0000000000000000000000D4 /* RootView.swift in Sources */,
+				0000000000000000000000DC /* CookieSupport.swift in Sources */,
+				0000000000000000000000DD /* AccountStore.swift in Sources */,
+				0000000000000000000000DE /* BilibiliQRLogin.swift in Sources */,
+				0000000000000000000000DF /* LoginWebView.swift in Sources */,
+				0000000000000000000000E0 /* AccountSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* MPVPlaybackTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* MPVPlaybackTests.swift in Sources */, 000000000000000000000137 /* LoginQualityTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
