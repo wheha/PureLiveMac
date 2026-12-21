@@ -1,78 +1,82 @@
+import AppKit
 import SwiftUI
 
-struct AccountSheet: View {
+struct AccountSettingsView: View {
     @EnvironmentObject private var accounts: AccountStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var platform: LivePlatform = .bilibili
+    @State private var loginPlatform: LivePlatform?
     @State private var showWebLogin = false
     @State private var qrImage: NSImage?
     @State private var qrStatus = "正在生成二维码"
     @State private var qrTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("平台账号").font(.title2.weight(.semibold))
-                Spacer()
-                Button("关闭") { dismiss() }
-            }
-            Text("登录后取流会带上该平台会话，并选择这个账号实际能拿到的最高画质。未登录仍可按原来的可用画质播放。")
+        VStack(alignment: .leading, spacing: 0) {
+            Text("账号")
+                .font(.title2.weight(.semibold))
+                .padding(.horizontal, 24)
+                .padding(.top, 22)
+                .padding(.bottom, 6)
+            Text("登录后可使用该账号可用的画质。未登录也可以继续观看。")
+                .font(.callout)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
 
-            Picker("平台", selection: $platform) {
-                ForEach(LivePlatform.allCases) { item in
-                    Text(item.title).tag(item)
+            ForEach(LivePlatform.allCases) { platform in
+                accountRow(platform)
+                if platform != LivePlatform.allCases.last {
+                    Divider().padding(.leading, 24)
                 }
             }
-            .pickerStyle(.segmented)
 
-            accountStatus
-
-            if platform == .bilibili, !accounts.isLoggedIn(.bilibili) {
+            if loginPlatform == .bilibili, !accounts.isLoggedIn(.bilibili) {
                 bilibiliQR
+                    .padding(.top, 18)
             }
 
-            HStack {
-                if accounts.isLoggedIn(platform) {
-                    Button("退出登录") {
-                        accounts.logout(platform)
-                    }
-                } else {
-                    Button(platform == .bilibili ? "改用网页登录" : "打开登录页") {
-                        showWebLogin = true
-                    }
-                    if platform == .bilibili {
-                        Button("刷新二维码") { startQR() }
-                    }
-                }
-                Spacer()
-            }
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .padding(20)
-        .frame(minWidth: 560, minHeight: 520)
+        .frame(minWidth: 460, minHeight: 420)
         .sheet(isPresented: $showWebLogin) {
-            webLogin
-        }
-        .onAppear { if platform == .bilibili { startQR() } }
-        .onChange(of: platform) { _, newValue in
-            qrTask?.cancel()
-            if newValue == .bilibili, !accounts.isLoggedIn(.bilibili) { startQR() }
+            if let loginPlatform {
+                webLogin(loginPlatform)
+            }
         }
         .onDisappear { qrTask?.cancel() }
     }
 
-    private var accountStatus: some View {
+    private func accountRow(_ platform: LivePlatform) -> some View {
         HStack {
-            if let account = accounts.account(for: platform), account.isLoggedIn {
-                Label("已登录 \(account.displayName)", systemImage: "person.crop.circle.fill")
-            } else {
-                Label("未登录", systemImage: "person.crop.circle")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(platform.title)
+                Text(statusText(platform))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if accounts.isLoggedIn(platform) {
+                Button("退出") {
+                    accounts.logout(platform)
+                    if loginPlatform == platform {
+                        loginPlatform = nil
+                        qrTask?.cancel()
+                    }
+                }
+            } else {
+                Button("登录") {
+                    startLogin(platform)
+                }
+            }
         }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+    }
+
+    private func statusText(_ platform: LivePlatform) -> String {
+        if let account = accounts.account(for: platform), account.isLoggedIn {
+            return account.displayName
+        }
+        return "未登录"
     }
 
     private var bilibiliQR: some View {
@@ -81,22 +85,27 @@ struct AccountSheet: View {
                 Image(nsImage: qrImage)
                     .interpolation(.none)
                     .resizable()
-                    .frame(width: 196, height: 196)
+                    .frame(width: 168, height: 168)
             } else {
-                ProgressView().frame(width: 196, height: 196)
+                ProgressView()
+                    .frame(width: 168, height: 168)
             }
-            Text(qrStatus).foregroundStyle(.secondary)
-            Text("使用哔哩哔哩 App 扫码并确认。不会在应用内收集账号密码。")
-                .font(.caption)
+            Text(qrStatus)
                 .foregroundStyle(.secondary)
+            HStack {
+                Button("刷新二维码") { startQR() }
+                Button("改用网页登录") { showWebLogin = true }
+            }
         }
         .frame(maxWidth: .infinity)
+        .padding(.bottom, 20)
     }
 
-    private var webLogin: some View {
+    private func webLogin(_ platform: LivePlatform) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text("登录\(platform.title)").font(.headline)
+                Text("登录\(platform.title)")
+                    .font(.headline)
                 Spacer()
                 Button("完成") { showWebLogin = false }
             }
@@ -106,10 +115,20 @@ struct AccountSheet: View {
                 if CookieSupport.looksLoggedIn(platform, cookie: header) {
                     accounts.save(platform: platform, cookie: header)
                     showWebLogin = false
+                    loginPlatform = nil
                 }
             }
         }
         .frame(minWidth: 880, minHeight: 640)
+    }
+
+    private func startLogin(_ platform: LivePlatform) {
+        loginPlatform = platform
+        if platform == .bilibili {
+            startQR()
+        } else {
+            showWebLogin = true
+        }
     }
 
     private func startQR() {
@@ -138,6 +157,7 @@ struct AccountSheet: View {
                         await MainActor.run {
                             accounts.save(platform: .bilibili, cookie: cookie)
                             qrStatus = "登录成功"
+                            loginPlatform = nil
                         }
                         return
                     case .failed(let message):
