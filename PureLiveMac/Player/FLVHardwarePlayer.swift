@@ -10,10 +10,16 @@ final class FLVHardwarePlayer: NSObject {
     private let audioRenderer = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private var task: Task<Void, Never>?
+    private var renewalTask: Task<Void, Never>?
+    private var stallTask: Task<Void, Never>?
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
     private var audioClock = AACSampleClock(sampleRate: 48_000, framesPerPacket: 1_024)
     private var started = false
+    private var generation = 0
+    private var awaitingKeyframe = false
+    private var lastVideoTimestamp = -1
+    private var lastChunkAt = Date()
     private(set) var codecName = "VideoToolbox"
     private(set) var audioReady = false
     private(set) var audioSampleRate = 0
@@ -28,36 +34,104 @@ final class FLVHardwarePlayer: NSObject {
         synchronizer.addRenderer(audioRenderer)
     }
 
-    func play(url: URL, headers: [String: String]) {
-        stop()
+    func play(url: URL, headers: [String: String], keepPicture: Bool = false) {
+        stop(keepPicture: keepPicture)
         started = false
         videoFormat = nil
         audioFormat = nil
         audioClock.reset()
         audioReady = false
         audioSampleRate = 0
+        awaitingKeyframe = keepPicture
+        lastVideoTimestamp = -1
+        lastChunkAt = Date()
+        let token = generation
+        startStallWatch(token: token)
         task = Task { [weak self] in
-            await self?.read(url: url, headers: headers)
+            await self?.read(url: url, headers: headers, token: token, enqueue: true)
         }
     }
 
-    func stop() {
+    /// Opens the replacement stream while the current picture keeps moving,
+    /// then splices at the next keyframe. Used before a signed URL expires.
+    func renew(url: URL, headers: [String: String]) {
+        renewalTask?.cancel()
+        let token = generation
+        renewalTask = Task { [weak self] in
+            await self?.readRenewal(url: url, headers: headers, token: token)
+        }
+    }
+
+    func stop(keepPicture: Bool = false) {
+        generation += 1
         task?.cancel()
         task = nil
+        renewalTask?.cancel()
+        renewalTask = nil
+        stallTask?.cancel()
+        stallTask = nil
         synchronizer.rate = 0
-        displayLayer.flushAndRemoveImage()
+        if keepPicture {
+            displayLayer.flush()
+        } else {
+            displayLayer.flushAndRemoveImage()
+        }
         audioRenderer.flush()
         audioClock.reset()
         started = false
+        awaitingKeyframe = false
     }
 
-    private func read(url: URL, headers: [String: String]) async {
+    private func read(url: URL, headers: [String: String], token: Int, enqueue: Bool) async {
         let stream = HTTPByteStream()
         do {
             var buffer = Data()
             var headerParsed = false
             for try await chunk in stream.chunks(url: url, headers: headers) {
-                if Task.isCancelled {
+                if Task.isCancelled || token != generation {
+                    stream.cancel()
+                    return
+                }
+                lastChunkAt = Date()
+                buffer.append(chunk)
+                if !headerParsed {
+                    guard buffer.count >= 13 else { continue }
+                    guard buffer.starts(with: Data("FLV".utf8)) else {
+                        stream.cancel()
+                        await fail("返回的不是 FLV 直播流", token: token)
+                        return
+                    }
+                    buffer.removeSubrange(0..<13)
+                    headerParsed = true
+                }
+                while let tag = popTag(from: &buffer) {
+                    if enqueue {
+                        try await handle(tag)
+                    }
+                }
+            }
+            if !Task.isCancelled, token == generation {
+                await fail("直播流已结束", token: token)
+            }
+        } catch is CancellationError {
+            stream.cancel()
+        } catch {
+            stream.cancel()
+            if token == generation, !Task.isCancelled {
+                await fail(error.localizedDescription, token: token)
+            }
+        }
+    }
+
+    private func readRenewal(url: URL, headers: [String: String], token: Int) async {
+        let stream = HTTPByteStream()
+        do {
+            var buffer = Data()
+            var headerParsed = false
+            var pending: [FLVTag] = []
+            var sawKeyframe = false
+            for try await chunk in stream.chunks(url: url, headers: headers) {
+                if Task.isCancelled || token != generation {
                     stream.cancel()
                     return
                 }
@@ -66,25 +140,77 @@ final class FLVHardwarePlayer: NSObject {
                     guard buffer.count >= 13 else { continue }
                     guard buffer.starts(with: Data("FLV".utf8)) else {
                         stream.cancel()
-                        await fail("返回的不是 FLV 直播流")
                         return
                     }
                     buffer.removeSubrange(0..<13)
                     headerParsed = true
                 }
                 while let tag = popTag(from: &buffer) {
+                    if !sawKeyframe {
+                        pending.append(tag)
+                        if isVideoKeyframe(tag) {
+                            sawKeyframe = true
+                            await splice(pending: pending, token: token)
+                            pending.removeAll()
+                        }
+                        continue
+                    }
                     try await handle(tag)
                 }
             }
-            if !Task.isCancelled {
-                await fail("直播流已结束")
+            if sawKeyframe, !Task.isCancelled, token == generation {
+                await fail("直播流已结束", token: token)
             }
         } catch is CancellationError {
             stream.cancel()
         } catch {
             stream.cancel()
-            await fail(error.localizedDescription)
         }
+    }
+
+    private func splice(pending: [FLVTag], token: Int) async {
+        guard token == generation else { return }
+        task?.cancel()
+        task = renewalTask
+        renewalTask = nil
+        stallTask?.cancel()
+        lastChunkAt = Date()
+        startStallWatch(token: token)
+        displayLayer.flush()
+        audioRenderer.flush()
+        audioClock.reset()
+        started = false
+        awaitingKeyframe = false
+        let keyframeTime = pending.last(where: isVideoKeyframe)?.timestamp ?? -1
+        let cutoff: Int
+        if lastVideoTimestamp >= 0, keyframeTime >= 0, keyframeTime + 2_000 >= lastVideoTimestamp {
+            cutoff = lastVideoTimestamp
+        } else {
+            cutoff = -1
+        }
+        for tag in pending {
+            try? await handle(tag, droppingOlderThan: cutoff)
+        }
+    }
+
+    private func startStallWatch(token: Int) {
+        stallTask?.cancel()
+        stallTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, token == self.generation else { return }
+                if Date().timeIntervalSince(self.lastChunkAt) >= StreamRenewal.stallTimeout {
+                    await self.fail("直播流卡住", token: token)
+                    return
+                }
+            }
+        }
+    }
+
+    private func isVideoKeyframe(_ tag: FLVTag) -> Bool {
+        guard tag.type == 9, tag.payload.count > 1 else { return false }
+        let packetType = tag.payload[tag.payload.startIndex + 1]
+        return packetType == 1 && (tag.payload[tag.payload.startIndex] >> 4) == 1
     }
 
     private func popTag(from buffer: inout Data) -> FLVTag? {
@@ -99,7 +225,10 @@ final class FLVHardwarePlayer: NSObject {
         return FLVTag(type: type, timestamp: timestamp, payload: payload)
     }
 
-    private func handle(_ tag: FLVTag) async throws {
+    private func handle(_ tag: FLVTag, droppingOlderThan cutoff: Int = -1) async throws {
+        if cutoff >= 0, tag.timestamp <= cutoff, tag.type == 9 || tag.type == 8 {
+            return
+        }
         switch tag.type {
         case 9:
             try await handleVideo(tag)
@@ -117,14 +246,18 @@ final class FLVHardwarePlayer: NSObject {
         let packetType = data[data.startIndex + 1]
         let composition = int24(data, 2)
         let body = data.subdata(in: (data.startIndex + 5)..<data.endIndex)
+        let keyframe = (data[data.startIndex] >> 4) == 1
         if codec == 7 {
             if packetType == 0 {
                 videoFormat = try avcFormat(body)
                 codecName = decodeLabel(codec: "H.264", format: videoFormat)
                 publishStatus()
             } else if packetType == 1, let videoFormat {
+                if awaitingKeyframe, !keyframe { return }
+                awaitingKeyframe = false
+                lastVideoTimestamp = tag.timestamp
                 let pts = CMTime(value: CMTimeValue(tag.timestamp + signed24(composition)), timescale: 1000)
-                try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
+                try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: keyframe)
             }
         } else if codec == 12 {
             if packetType == 0 {
@@ -132,8 +265,11 @@ final class FLVHardwarePlayer: NSObject {
                 codecName = decodeLabel(codec: "HEVC", format: videoFormat)
                 publishStatus()
             } else if packetType == 1, let videoFormat {
+                if awaitingKeyframe, !keyframe { return }
+                awaitingKeyframe = false
+                lastVideoTimestamp = tag.timestamp
                 let pts = CMTime(value: CMTimeValue(tag.timestamp + signed24(composition)), timescale: 1000)
-                try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
+                try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: keyframe)
             }
         }
     }
@@ -233,7 +369,8 @@ final class FLVHardwarePlayer: NSObject {
         }
     }
 
-    private func fail(_ message: String) async {
+    private func fail(_ message: String, token: Int) async {
+        guard token == generation else { return }
         await MainActor.run {
             onFailure?(message)
         }
@@ -606,8 +743,13 @@ private final class HTTPByteStream: NSObject, URLSessionDataDelegate {
         AsyncThrowingStream { continuation in
             self.continuation = continuation
             var request = URLRequest(url: url)
+            request.timeoutInterval = StreamRenewal.stallTimeout
             headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-            let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = StreamRenewal.stallTimeout
+            config.timeoutIntervalForResource = 60 * 60 * 24
+            config.waitsForConnectivity = false
+            let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
             self.session = session
             let task = session.dataTask(with: request)
             self.task = task

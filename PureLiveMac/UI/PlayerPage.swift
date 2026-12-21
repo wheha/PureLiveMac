@@ -36,7 +36,7 @@ struct PlayerPage: View {
 
             ZStack {
                 PlayerSurface(session: session)
-                if loading {
+                if loading, session.qualityName.isEmpty {
                     ProgressView("正在获取最高画质")
                 } else if let errorText = errorText ?? session.errorText {
                     Text(errorText).foregroundStyle(.white)
@@ -80,6 +80,10 @@ struct PlayerPage: View {
         Binding(
             get: { selectedQuality },
             set: { quality in
+                if quality?.id == selectedQuality?.id, session.errorText == nil, !session.qualityName.isEmpty {
+                    selectedQuality = quality
+                    return
+                }
                 selectedQuality = quality
                 if let quality { Task { await play(quality) } }
             }
@@ -116,12 +120,14 @@ struct PlayerPage: View {
     }
 
     private func play(_ quality: LiveQuality) async {
-        loading = true
+        if session.qualityName.isEmpty {
+            loading = true
+        }
         errorText = nil
         do {
             let site = SiteRegistry.site(for: room.platform)
             let resolution = try await site.resolve(room: detail ?? room, quality: quality)
-            session.play(resolution: resolution)
+            session.play(room: detail ?? room, quality: quality, resolution: resolution)
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
             }
