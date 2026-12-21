@@ -10,6 +10,9 @@ final class PlaybackSession: ObservableObject {
     @Published var qualityName = ""
     @Published var lineIndex = 0
     @Published var usesAVPlayer = false
+    @Published var paused = false
+    @Published var volume: Float = 1
+    @Published var muted = false
 
     let flvPlayer = FLVHardwarePlayer()
     private var avPlayerStorage: AVPlayer?
@@ -42,7 +45,24 @@ final class PlaybackSession: ObservableObject {
         qualityName = resolution.appliedQualityName
         lineIndex = preferredStartIndex()
         errorText = nil
+        paused = false
         playCurrentLine()
+    }
+
+    func togglePause() {
+        paused.toggle()
+        applyTransport()
+    }
+
+    func setVolume(_ value: Float) {
+        volume = max(0, min(1, value))
+        if volume > 0 { muted = false }
+        applyTransport()
+    }
+
+    func toggleMute() {
+        muted.toggle()
+        applyTransport()
     }
 
     func selectLine(_ index: Int) {
@@ -65,6 +85,13 @@ final class PlaybackSession: ObservableObject {
         }
         statusObserver?.invalidate()
         statusObserver = nil
+        paused = false
+    }
+
+    func sleep() {
+        stop()
+        statusText = "已休眠"
+        decoderText = "停止解码"
     }
 
     private func playCurrentLine() {
@@ -133,7 +160,7 @@ final class PlaybackSession: ObservableObject {
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
         let item = AVPlayerItem(asset: asset)
         avPlayer.replaceCurrentItem(with: item)
-        avPlayer.play()
+        applyTransport()
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemFailedToPlayToEndTime,
             object: item,
@@ -168,6 +195,23 @@ final class PlaybackSession: ObservableObject {
         statusText = "FLV 硬解"
         decoderText = "正在打开"
         flvPlayer.play(url: url, headers: line.headers)
+        applyTransport()
+    }
+
+    private func applyTransport() {
+        let audible = muted ? 0 : volume
+        avPlayerStorage?.volume = audible
+        avPlayerStorage?.isMuted = muted || volume == 0
+        flvPlayer.setVolume(audible)
+        if paused {
+            avPlayerStorage?.pause()
+            flvPlayer.setPaused(true)
+        } else if usesAVPlayer {
+            avPlayer.play()
+            flvPlayer.setPaused(false)
+        } else {
+            flvPlayer.setPaused(false)
+        }
     }
 
     private func failOver(_ message: String) {

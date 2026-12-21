@@ -16,6 +16,30 @@ enum LivePlatform: String, Codable, CaseIterable, Identifiable {
         case .douyin: return "抖音"
         }
     }
+
+    /// Sidebar order from the approved browse mockup.
+    static var sidebarOrder: [LivePlatform] { [.bilibili, .huya, .douyu, .douyin] }
+}
+
+enum WatchingFormat {
+    static func text(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.contains("万") { return trimmed }
+        let digits = trimmed.filter { $0.isNumber || $0 == "." }
+        guard let value = Double(digits), value > 0 else { return trimmed }
+        if value >= 10_000 {
+            let wan = value / 10_000
+            if wan >= 100 {
+                return String(format: "%.0f万", wan)
+            }
+            return String(format: "%.1f万", wan)
+        }
+        if value == floor(value) {
+            return String(Int(value))
+        }
+        return trimmed
+    }
 }
 
 enum LiveStatus: String, Codable {

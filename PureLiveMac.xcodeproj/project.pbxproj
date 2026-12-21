@@ -30,6 +30,11 @@
 		0000000000000000000000D8 /* BilibiliQRLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000078 /* BilibiliQRLogin.swift */; };
 		0000000000000000000000D9 /* LoginWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000079 /* LoginWebView.swift */; };
 		0000000000000000000000DA /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* AccountSheet.swift */; };
+		0000000000000000000000DB /* WhiteTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* WhiteTheme.swift */; };
+		0000000000000000000000DC /* WindowChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* WindowChrome.swift */; };
+		0000000000000000000000DD /* IconRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082 /* IconRail.swift */; };
+		0000000000000000000000DE /* RoomCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083 /* RoomCard.swift */; };
+		0000000000000000000000DF /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* ScreenshotDemo.swift */; };
 		000000000000000000000133 /* AudioTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* AudioTimingTests.swift */; };
 		000000000000000000000135 /* LoginQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000134 /* LoginQualityTests.swift */; };
 /* End PBXBuildFile section */
@@ -72,6 +77,11 @@
 		000000000000000000000078 /* BilibiliQRLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliQRLogin.swift; sourceTree = "<group>"; };
 		000000000000000000000079 /* LoginWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginWebView.swift; sourceTree = "<group>"; };
 		00000000000000000000007A /* AccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSheet.swift; sourceTree = "<group>"; };
+		000000000000000000000080 /* WhiteTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhiteTheme.swift; sourceTree = "<group>"; };
+		000000000000000000000081 /* WindowChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowChrome.swift; sourceTree = "<group>"; };
+		000000000000000000000082 /* IconRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconRail.swift; sourceTree = "<group>"; };
+		000000000000000000000083 /* RoomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCard.swift; sourceTree = "<group>"; };
+		000000000000000000000084 /* ScreenshotDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDemo.swift; sourceTree = "<group>"; };
 		000000000000000000000132 /* AudioTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTimingTests.swift; sourceTree = "<group>"; };
 		000000000000000000000134 /* LoginQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginQualityTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -143,8 +153,13 @@
 		00000000000000000000000A /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000082 /* IconRail.swift */,
 				00000000000000000000006F /* PlayerPage.swift */,
+				000000000000000000000083 /* RoomCard.swift */,
 				000000000000000000000070 /* RootView.swift */,
+				000000000000000000000084 /* ScreenshotDemo.swift */,
+				000000000000000000000080 /* WhiteTheme.swift */,
+				000000000000000000000081 /* WindowChrome.swift */,
 				000000000000000000000079 /* LoginWebView.swift */,
 				00000000000000000000007A /* AccountSheet.swift */,
 			);
@@ -264,6 +279,11 @@
 				0000000000000000000000D8 /* BilibiliQRLogin.swift in Sources */,
 				0000000000000000000000D9 /* LoginWebView.swift in Sources */,
 				0000000000000000000000DA /* AccountSheet.swift in Sources */,
+				0000000000000000000000DB /* WhiteTheme.swift in Sources */,
+				0000000000000000000000DC /* WindowChrome.swift in Sources */,
+				0000000000000000000000DD /* IconRail.swift in Sources */,
+				0000000000000000000000DE /* RoomCard.swift in Sources */,
+				0000000000000000000000DF /* ScreenshotDemo.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
