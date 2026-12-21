@@ -1,31 +1,63 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import QuartzCore
 import VideoToolbox
 
 /// Plays HTTP-FLV with the system decode path. Compressed H.264/HEVC samples
 /// are handed to AVSampleBufferDisplayLayer, which uses VideoToolbox.
+/// `--display=metal` switches the picture to a Metal prototype for comparison.
 final class FLVHardwarePlayer: NSObject {
     let displayLayer = AVSampleBufferDisplayLayer()
+    let metrics = DisplayMetrics()
     private let audioRenderer = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private let mediaQueue = DispatchQueue(label: "live.purelive.media", qos: .userInitiated)
+    private var metalDisplay: MetalVideoDisplay?
     private var task: Task<Void, Never>?
+    private var firstFrameWatch: Task<Void, Never>?
+    private var metricsWatch: Task<Void, Never>?
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
     private var audioClock = AACSampleClock(sampleRate: 48_000, framesPerPacket: 1_024)
+    private var lastVideoPTS: CMTime?
     private var started = false
+    private var skippingUntilKeyframe = false
     private(set) var codecName = "VideoToolbox"
     private(set) var audioReady = false
     private(set) var audioSampleRate = 0
+    private(set) var displayPath = DisplayPath.current
 
     var onStatus: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
 
+    var videoLayer: CALayer {
+        if displayPath == .metal, let metalDisplay {
+            return metalDisplay.layer
+        }
+        return displayLayer
+    }
+
     override init() {
         super.init()
         displayLayer.videoGravity = .resizeAspect
-        synchronizer.addRenderer(displayLayer)
+        displayLayer.preventsDisplaySleepDuringVideoPlayback = true
+        if displayPath == .metal {
+            metalDisplay = MetalVideoDisplay.make()
+            if metalDisplay == nil {
+                displayPath = .sampleBuffer
+            }
+        }
+        if displayPath == .sampleBuffer {
+            synchronizer.delaysRateChangeUntilHasSufficientMediaData = true
+            synchronizer.addRenderer(videoRenderer)
+        }
         synchronizer.addRenderer(audioRenderer)
+        bindMetalCallbacks()
+    }
+
+    private var videoRenderer: AVSampleBufferVideoRenderer {
+        displayLayer.sampleBufferRenderer
     }
 
     func play(url: URL, headers: [String: String]) {
@@ -33,9 +65,21 @@ final class FLVHardwarePlayer: NSObject {
         started = false
         videoFormat = nil
         audioFormat = nil
+        lastVideoPTS = nil
+        skippingUntilKeyframe = false
         audioClock.reset()
         audioReady = false
         audioSampleRate = 0
+        displayPath = DisplayPath.current
+        if displayPath == .metal, metalDisplay == nil {
+            metalDisplay = MetalVideoDisplay.make()
+            bindMetalCallbacks()
+        }
+        if displayPath == .metal, metalDisplay == nil {
+            displayPath = .sampleBuffer
+        }
+        metrics.reset(path: displayPath)
+        watchFirstSampleBufferFrame()
         task = Task { [weak self] in
             await self?.read(url: url, headers: headers)
         }
@@ -44,11 +88,21 @@ final class FLVHardwarePlayer: NSObject {
     func stop() {
         task?.cancel()
         task = nil
+        firstFrameWatch?.cancel()
+        firstFrameWatch = nil
+        metricsWatch?.cancel()
+        metricsWatch = nil
         synchronizer.rate = 0
+        videoRenderer.stopRequestingMediaData()
+        audioRenderer.stopRequestingMediaData()
         displayLayer.flushAndRemoveImage()
+        metalDisplay?.flush()
         audioRenderer.flush()
         audioClock.reset()
         started = false
+        lastVideoPTS = nil
+        skippingUntilKeyframe = false
+        metrics.stop()
     }
 
     private func read(url: URL, headers: [String: String]) async {
@@ -136,6 +190,11 @@ final class FLVHardwarePlayer: NSObject {
                 try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
             }
         }
+        if packetType == 0, let videoFormat, displayPath == .metal {
+            try metalDisplay?.configure(format: videoFormat)
+            codecName = decodeLabel(codec: codec == 12 ? "HEVC" : "H.264", format: videoFormat)
+            publishStatus()
+        }
     }
 
     private func handleAudio(_ tag: FLVTag) async throws {
@@ -163,73 +222,162 @@ final class FLVHardwarePlayer: NSObject {
     }
 
     private func enqueueVideo(_ data: Data, format: CMVideoFormatDescription, pts: CMTime, keyframe: Bool) async throws {
-        let sample = try sampleBuffer(data, format: format, pts: pts, duration: CMTime(value: 1, timescale: 30), keyframe: keyframe)
-        await waitUntilReady { self.displayLayer.isReadyForMoreMediaData }
-        displayLayer.enqueue(sample)
-        startIfNeeded(at: pts)
+        let duration = videoDuration(until: pts)
+        lastVideoPTS = pts
+        let sample = try sampleBuffer(data, format: format, pts: pts, duration: duration, keyframe: keyframe)
+        if started, shouldSkipLateVideo(pts: pts, keyframe: keyframe) {
+            return
+        }
+        if displayPath == .metal, let metalDisplay {
+            metalDisplay.decode(sample)
+            startIfNeeded(at: pts, fromVideoKeyframe: keyframe)
+            return
+        }
+        await waitUntilReady(videoRenderer)
+        guard videoRenderer.isReadyForMoreMediaData else { return }
+        videoRenderer.enqueue(sample)
+        startIfNeeded(at: pts, fromVideoKeyframe: keyframe)
     }
 
     private func enqueueAudio(_ data: Data, format: CMAudioFormatDescription, pts: CMTime) async throws {
         let duration = CMTime(value: CMTimeValue(audioClock.framesPerPacket), timescale: CMTimeScale(audioClock.sampleRate))
         let sample = try sampleBuffer(data, format: format, pts: pts, duration: duration, keyframe: true)
-        await waitUntilReady { self.audioRenderer.isReadyForMoreMediaData }
+        await waitUntilReady(audioRenderer)
+        guard audioRenderer.isReadyForMoreMediaData else { return }
         audioRenderer.enqueue(sample)
-        startIfNeeded(at: pts)
     }
 
-    private func waitUntilReady(_ isReady: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(1.5)
-        while !isReady(), Date() < deadline, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 4_000_000)
+    private func shouldSkipLateVideo(pts: CMTime, keyframe: Bool) -> Bool {
+        let lag = CMTimeGetSeconds(CMTimeSubtract(synchronizer.currentTime(), pts))
+        if lag > 0.35 {
+            skippingUntilKeyframe = !keyframe
+            return !keyframe
+        }
+        if skippingUntilKeyframe {
+            if keyframe {
+                skippingUntilKeyframe = false
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private func videoDuration(until pts: CMTime) -> CMTime {
+        guard let lastVideoPTS else { return CMTime(value: 1, timescale: 30) }
+        let delta = CMTimeSubtract(pts, lastVideoPTS)
+        let seconds = CMTimeGetSeconds(delta)
+        if seconds > 0.001, seconds < 0.2 { return delta }
+        return CMTime(value: 1, timescale: 30)
+    }
+
+    private func waitUntilReady(_ renderer: AVQueuedSampleBufferRendering) async {
+        if renderer.isReadyForMoreMediaData { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let box = ResumeBox(continuation)
+            renderer.requestMediaDataWhenReady(on: mediaQueue) {
+                if renderer.isReadyForMoreMediaData {
+                    renderer.stopRequestingMediaData()
+                    box.resume()
+                }
+            }
+            mediaQueue.asyncAfter(deadline: .now() + 1.5) {
+                renderer.stopRequestingMediaData()
+                box.resume()
+            }
         }
     }
 
-    private func startIfNeeded(at time: CMTime) {
-        guard !started else { return }
+    private func startIfNeeded(at time: CMTime, fromVideoKeyframe: Bool) {
+        guard !started, fromVideoKeyframe else { return }
         started = true
         synchronizer.setRate(1, time: time)
         publishStatus()
+        watchPerformanceMetrics()
     }
 
     private func decodeLabel(codec: String, format: CMVideoFormatDescription?) -> String {
-        guard let format, hardwareDecodeAvailable(for: format) else {
-            return "\(codec) · 软件解码"
+        let hardware: Bool
+        if displayPath == .metal {
+            hardware = metalDisplay?.hardwareAccelerated ?? false
+        } else if let format {
+            hardware = VTIsHardwareDecodeSupported(format.mediaSubType.rawValue)
+        } else {
+            hardware = false
         }
-        return "\(codec) · VideoToolbox"
-    }
-
-    private func hardwareDecodeAvailable(for format: CMVideoFormatDescription) -> Bool {
-        var session: VTDecompressionSession?
-        let status = VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            formatDescription: format,
-            decoderSpecification: nil,
-            imageBufferAttributes: nil,
-            outputCallback: nil,
-            decompressionSessionOut: &session
-        )
-        guard status == noErr, let session else { return false }
-        defer { VTDecompressionSessionInvalidate(session) }
-        var property: Unmanaged<CFTypeRef>?
-        let copied = withUnsafeMutablePointer(to: &property) { pointer in
-            VTSessionCopyProperty(
-                session,
-                key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-                allocator: kCFAllocatorDefault,
-                valueOut: UnsafeMutableRawPointer(pointer)
-            )
-        }
-        guard copied == noErr, let property else { return true }
-        let value = property.takeRetainedValue()
-        if let flag = value as? Bool { return flag }
-        if let number = value as? NSNumber { return number.boolValue }
-        return true
+        let decode = hardware ? "VideoToolbox" : "软件解码"
+        return "\(codec) · \(decode) · \(displayPath.label)"
     }
 
     private func publishStatus() {
-        let text = codecName
+        metrics.noteCodec(codecName)
+        let text = metrics.snapshotLine()
         DispatchQueue.main.async { [weak self] in
             self?.onStatus?(text)
+        }
+    }
+
+    private func bindMetalCallbacks() {
+        metalDisplay?.onFirstFrame = { [weak self] in
+            self?.metrics.noteFirstFrame()
+            self?.publishStatus()
+        }
+        metalDisplay?.onDecode = { [weak self] in
+            self?.metrics.noteMetalDecode()
+        }
+        metalDisplay?.onDrop = { [weak self] in
+            self?.metrics.noteMetalDrop()
+        }
+        metalDisplay?.onPresent = { [weak self] in
+            self?.metrics.noteMetalPresent()
+            self?.publishStatus()
+        }
+        metalDisplay?.onFailure = { [weak self] message in
+            Task { await self?.fail(message) }
+        }
+    }
+
+    private func watchFirstSampleBufferFrame() {
+        firstFrameWatch?.cancel()
+        guard displayPath == .sampleBuffer else { return }
+        firstFrameWatch = Task { [weak self] in
+            let deadline = Date().addingTimeInterval(12)
+            while !Task.isCancelled, Date() < deadline {
+                let ready: Bool
+                if #available(macOS 14.4, *) {
+                    ready = self?.displayLayer.isReadyForDisplay == true
+                } else {
+                    ready = self?.started == true
+                }
+                if ready {
+                    self?.metrics.noteFirstFrame()
+                    self?.publishStatus()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+    }
+
+    private func watchPerformanceMetrics() {
+        metricsWatch?.cancel()
+        guard displayPath == .sampleBuffer else { return }
+        metricsWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self else { return }
+                if #available(macOS 14.4, *) {
+                    if let snapshot = await self.videoRenderer.videoPerformanceMetrics {
+                        self.metrics.applyPerformance(
+                            total: snapshot.totalNumberOfFrames,
+                            dropped: snapshot.numberOfDroppedFrames,
+                            corrupted: snapshot.numberOfCorruptedFrames,
+                            delay: snapshot.totalAccumulatedFrameDelay
+                        )
+                        self.publishStatus()
+                    }
+                }
+            }
         }
     }
 
@@ -241,24 +389,23 @@ final class FLVHardwarePlayer: NSObject {
 
     private func sampleBuffer(_ data: Data, format: CMFormatDescription, pts: CMTime, duration: CMTime, keyframe: Bool) throws -> CMSampleBuffer {
         var block: CMBlockBuffer?
-        let status = data.withUnsafeBytes { raw -> OSStatus in
-            CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: nil,
-                blockLength: data.count,
-                blockAllocator: kCFAllocatorDefault,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: data.count,
-                flags: 0,
-                blockBufferOut: &block
-            )
-        }
-        guard status == kCMBlockBufferNoErr, let block else { throw SiteError.message("无法创建媒体缓冲") }
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            let replace = CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count)
-            guard replace == kCMBlockBufferNoErr else { throw SiteError.message("无法写入媒体缓冲") }
+        let count = data.count
+        guard count > 0, let memory = malloc(count) else { throw SiteError.message("无法创建媒体缓冲") }
+        data.copyBytes(to: memory.assumingMemoryBound(to: UInt8.self), count: count)
+        let status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: memory,
+            blockLength: count,
+            blockAllocator: kCFAllocatorMalloc,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: count,
+            flags: 0,
+            blockBufferOut: &block
+        )
+        guard status == kCMBlockBufferNoErr, let block else {
+            free(memory)
+            throw SiteError.message("无法创建媒体缓冲")
         }
         var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
         var sampleSize = data.count
@@ -585,6 +732,23 @@ private struct BitReader {
         if remainder != 0 {
             bitOffset += 8 - remainder
         }
+    }
+}
+
+private final class ResumeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume() {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume()
     }
 }
 
