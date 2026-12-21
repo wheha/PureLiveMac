@@ -16,6 +16,19 @@ jobs:
       - name: Build
         run: xcodebuild -project PureLiveMac.xcodeproj -scheme PureLiveMac -configuration Debug -destination 'platform=macOS' -derivedDataPath DerivedData CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES ENABLE_APP_SANDBOX=NO build
 
+      - name: Package app
+        run: |
+          APP=$(find DerivedData/Build/Products/Debug -name 'PureLiveMac.app' -maxdepth 2 | head -n 1)
+          test -d "$APP"
+          ditto -c -k --keepParent "$APP" "$GITHUB_WORKSPACE/PureLiveMac.app.zip"
+          ls -la "$GITHUB_WORKSPACE/PureLiveMac.app.zip"
+          unzip -l "$GITHUB_WORKSPACE/PureLiveMac.app.zip" | head -n 20
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PureLiveMac-app
+          path: PureLiveMac.app.zip
+
       - name: Launch and capture
         run: |
           APP=$(find DerivedData/Build/Products/Debug -name 'PureLiveMac.app' -maxdepth 2 | head -n 1)
