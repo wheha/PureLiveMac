@@ -32,6 +32,9 @@
 		0000000000000000000000DA /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* AccountSheet.swift */; };
 		000000000000000000000133 /* AudioTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* AudioTimingTests.swift */; };
 		000000000000000000000135 /* LoginQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000134 /* LoginQualityTests.swift */; };
+		000000000000000000000139 /* StreamRenewal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000138 /* StreamRenewal.swift */; };
+		00000000000000000000013B /* ReconnectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013A /* ReconnectTests.swift */; };
+		00000000000000000000013D /* PlaybackReconnectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013C /* PlaybackReconnectTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -74,6 +77,9 @@
 		00000000000000000000007A /* AccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSheet.swift; sourceTree = "<group>"; };
 		000000000000000000000132 /* AudioTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTimingTests.swift; sourceTree = "<group>"; };
 		000000000000000000000134 /* LoginQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginQualityTests.swift; sourceTree = "<group>"; };
+		000000000000000000000138 /* StreamRenewal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamRenewal.swift; sourceTree = "<group>"; };
+		00000000000000000000013A /* ReconnectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReconnectTests.swift; sourceTree = "<group>"; };
+		00000000000000000000013C /* PlaybackReconnectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackReconnectTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -136,6 +142,7 @@
 				000000000000000000000068 /* FLVHardwarePlayer.swift */,
 				000000000000000000000069 /* PlaybackSession.swift */,
 				00000000000000000000006A /* PlayerSurface.swift */,
+				000000000000000000000138 /* StreamRenewal.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -169,6 +176,8 @@
 				000000000000000000000130 /* PlaybackSmokeTests.swift */,
 				000000000000000000000132 /* AudioTimingTests.swift */,
 				000000000000000000000134 /* LoginQualityTests.swift */,
+				00000000000000000000013A /* ReconnectTests.swift */,
+				00000000000000000000013C /* PlaybackReconnectTests.swift */,
 			);
 			path = PureLiveMacTests;
 			sourceTree = "<group>";
@@ -252,6 +261,7 @@
 				0000000000000000000000CC /* FLVHardwarePlayer.swift in Sources */,
 				0000000000000000000000CD /* PlaybackSession.swift in Sources */,
 				0000000000000000000000CE /* PlayerSurface.swift in Sources */,
+				000000000000000000000139 /* StreamRenewal.swift in Sources */,
 				0000000000000000000000CF /* BilibiliSite.swift in Sources */,
 				0000000000000000000000D0 /* DouyuSite.swift in Sources */,
 				0000000000000000000000D1 /* HuyaSite.swift in Sources */,
@@ -267,7 +277,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */, 00000000000000000000013B /* ReconnectTests.swift in Sources */, 00000000000000000000013D /* PlaybackReconnectTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
