@@ -35,6 +35,7 @@
 		0000000000000000000000DD /* IconRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082 /* IconRail.swift */; };
 		0000000000000000000000DE /* RoomCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083 /* RoomCard.swift */; };
 		0000000000000000000000DF /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* ScreenshotDemo.swift */; };
+		0000000000000000000000E0 /* VideoFullscreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000085 /* VideoFullscreen.swift */; };
 		000000000000000000000133 /* AudioTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* AudioTimingTests.swift */; };
 		000000000000000000000135 /* LoginQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000134 /* LoginQualityTests.swift */; };
 /* End PBXBuildFile section */
@@ -82,6 +83,7 @@
 		000000000000000000000082 /* IconRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconRail.swift; sourceTree = "<group>"; };
 		000000000000000000000083 /* RoomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCard.swift; sourceTree = "<group>"; };
 		000000000000000000000084 /* ScreenshotDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDemo.swift; sourceTree = "<group>"; };
+		000000000000000000000085 /* VideoFullscreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFullscreen.swift; sourceTree = "<group>"; };
 		000000000000000000000132 /* AudioTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTimingTests.swift; sourceTree = "<group>"; };
 		000000000000000000000134 /* LoginQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginQualityTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -158,6 +160,7 @@
 				000000000000000000000083 /* RoomCard.swift */,
 				000000000000000000000070 /* RootView.swift */,
 				000000000000000000000084 /* ScreenshotDemo.swift */,
+				000000000000000000000085 /* VideoFullscreen.swift */,
 				000000000000000000000080 /* WhiteTheme.swift */,
 				000000000000000000000081 /* WindowChrome.swift */,
 				000000000000000000000079 /* LoginWebView.swift */,
@@ -284,6 +287,7 @@
 				0000000000000000000000DD /* IconRail.swift in Sources */,
 				0000000000000000000000DE /* RoomCard.swift in Sources */,
 				0000000000000000000000DF /* ScreenshotDemo.swift in Sources */,
+				0000000000000000000000E0 /* VideoFullscreen.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

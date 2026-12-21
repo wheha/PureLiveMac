@@ -18,10 +18,85 @@ struct PlayerPage: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var lastResolution: PlayResolution?
     @State private var lastQuality: LiveQuality?
+    @State private var videoFullscreen = false
+    @State private var hoveringControls = false
+    @State private var volumeExpanded = false
+    @State private var pointerInside = false
+    @State private var keyMonitor: Any?
 
     var body: some View {
+        windowedStage
+            .background(
+                VideoFullscreenCover(
+                    isPresented: videoFullscreen && isActive,
+                    content: fullscreenStage,
+                    onDismiss: { exitVideoFullscreen() }
+                )
+            )
+            .task(id: isActive) {
+                if isActive {
+                    installKeyMonitor()
+                    await start()
+                } else {
+                    removeKeyMonitor()
+                    exitVideoFullscreen()
+                    sleepPlayback()
+                }
+            }
+            .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
+                Task { await start() }
+            }
+            .onChange(of: session.paused) { _, paused in
+                if paused { revealControls(autoHide: false) }
+                else { scheduleHide() }
+            }
+            .onDisappear {
+                hideTask?.cancel()
+                removeKeyMonitor()
+                exitVideoFullscreen()
+                session.stop()
+            }
+    }
+
+    private var windowedStage: some View {
+        playerCanvas(ownsDisplay: !videoFullscreen, fullscreen: false)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+            .background(WhiteTheme.canvas)
+    }
+
+    private var fullscreenStage: some View {
+        playerCanvas(ownsDisplay: true, fullscreen: true)
+            .environmentObject(library)
+            .environmentObject(accounts)
+            .preferredColorScheme(.dark)
+    }
+
+    private func playerCanvas(ownsDisplay: Bool, fullscreen: Bool) -> some View {
         ZStack(alignment: .bottom) {
-            PlayerSurface(session: session)
+            PlayerSurface(
+                session: session,
+                ownsDisplay: ownsDisplay && isActive,
+                onPointerActivity: {
+                    pointerInside = true
+                    revealControls()
+                },
+                onPointerExit: {
+                    pointerInside = false
+                    hoveringControls = false
+                    scheduleHide()
+                },
+                onClick: {
+                    guard isActive, errorText == nil, session.errorText == nil else { return }
+                    session.togglePause()
+                    revealControls(autoHide: !session.paused)
+                },
+                onDoubleClick: {
+                    guard isActive else { return }
+                    toggleVideoFullscreen()
+                }
+            )
             if !isActive {
                 Color.black
             } else if loading {
@@ -36,70 +111,141 @@ struct PlayerPage: View {
                     Button("返回选台", action: leave)
                 }
             }
+
+            if isActive && session.paused && errorText == nil && session.errorText == nil && !loading {
+                Button {
+                    session.togglePause()
+                    revealControls()
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 72, height: 72)
+                        .background(Color.black.opacity(0.55))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("播放")
+            }
+
             if isActive && showControls {
-                controlBar
+                controlOverlay(fullscreen: fullscreen)
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.horizontal, 14)
-        .padding(.bottom, 14)
-        .background(WhiteTheme.canvas)
+        .animation(.easeInOut(duration: 0.18), value: showControls)
         .onHover { inside in
+            pointerInside = inside
             if inside && isActive { revealControls() }
-        }
-        .task(id: isActive) {
-            if isActive {
-                await start()
-            } else {
-                sleepPlayback()
+            if !inside {
+                hoveringControls = false
+                scheduleHide()
             }
-        }
-        .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
-            Task { await start() }
-        }
-        .onDisappear {
-            hideTask?.cancel()
-            session.stop()
         }
     }
 
-    private var controlBar: some View {
+    private func controlOverlay(fullscreen: Bool) -> some View {
+        VStack(spacing: 0) {
+            topChrome(fullscreen: fullscreen)
+            Spacer()
+            controlBar(fullscreen: fullscreen)
+        }
+        .onHover { inside in
+            hoveringControls = inside
+            if inside {
+                revealControls(autoHide: false)
+            } else {
+                scheduleHide()
+            }
+        }
+    }
+
+    private func topChrome(fullscreen: Bool) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(detail?.title ?? room.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(detail?.nick ?? room.nick)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .lineLimit(1)
+            }
+            Spacer()
+            if fullscreen {
+                Button("退出全屏") { exitVideoFullscreen() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.16))
+                    .clipShape(Capsule())
+                    .accessibilityIdentifier("player.exitFullscreen")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 28)
+        .background(
+            LinearGradient(colors: [.black.opacity(0.62), .clear], startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    private func controlBar(fullscreen: Bool) -> some View {
         HStack(spacing: 14) {
             Button {
                 session.togglePause()
+                revealControls(autoHide: !session.paused)
             } label: {
                 Image(systemName: session.paused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
+            .help(session.paused ? "播放" : "暂停")
+            .accessibilityLabel(session.paused ? "播放" : "暂停")
+            .accessibilityIdentifier("player.pause")
 
-            Button {
-                session.toggleMute()
-            } label: {
-                Image(systemName: session.muted || session.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .foregroundStyle(.white)
+            HStack(spacing: 8) {
+                Button {
+                    session.toggleMute()
+                    revealControls(autoHide: false)
+                } label: {
+                    Image(systemName: session.muted || session.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help(session.muted ? "取消静音" : "静音")
+                .accessibilityIdentifier("player.mute")
+
+                if volumeExpanded || hoveringControls {
+                    Slider(
+                        value: Binding(
+                            get: { Double(session.muted ? 0 : session.volume) },
+                            set: {
+                                session.setVolume(Float($0))
+                                revealControls(autoHide: false)
+                            }
+                        ),
+                        in: 0...1
+                    )
+                    .frame(width: 90)
+                    .tint(.white)
+                    .accessibilityIdentifier("player.volume")
+                }
             }
-            .buttonStyle(.plain)
+            .onHover { inside in
+                volumeExpanded = inside
+                if inside { revealControls(autoHide: false) }
+            }
 
-            Slider(
-                value: Binding(
-                    get: { Double(session.muted ? 0 : session.volume) },
-                    set: { session.setVolume(Float($0)) }
-                ),
-                in: 0...1
-            )
-            .frame(width: 90)
-            .tint(.white)
-
-            Text("LIVE")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(WhiteTheme.live)
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            liveBadge
 
             Text(watchingText)
                 .font(.system(size: 12))
@@ -139,6 +285,7 @@ struct PlayerPage: View {
                         )
                 }
                 .menuStyle(.borderlessButton)
+                .accessibilityIdentifier("player.quality")
             }
 
             Text(session.decoderText)
@@ -154,18 +301,39 @@ struct PlayerPage: View {
             .buttonStyle(.plain)
 
             Button {
-                NSApp.keyWindow?.toggleFullScreen(nil)
+                toggleVideoFullscreen()
             } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                Image(systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
+            .help(fullscreen ? "退出全屏" : "全屏")
+            .accessibilityLabel(fullscreen ? "退出全屏" : "全屏")
+            .accessibilityIdentifier("player.fullscreen")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(
-            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
         )
+    }
+
+    private var liveBadge: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Color.white)
+                .frame(width: 6, height: 6)
+            Text(session.paused ? "已暂停" : "LIVE")
+                .font(.system(size: 11, weight: .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(session.paused ? Color.white.opacity(0.22) : WhiteTheme.live)
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .accessibilityIdentifier("player.live")
     }
 
     private var watchingText: String {
@@ -174,15 +342,47 @@ struct PlayerPage: View {
         return formatted.isEmpty ? "" : "\(formatted)人正在观看"
     }
 
-    private func revealControls() {
+    private func revealControls(autoHide: Bool = true) {
         showControls = true
+        NSCursor.unhide()
+        hideTask?.cancel()
+        guard autoHide else { return }
+        scheduleHide()
+    }
+
+    private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
             guard !Task.isCancelled else { return }
             if ScreenshotDemo.enabled { return }
+            if session.paused { return }
+            if hoveringControls { return }
             showControls = false
+            if videoFullscreen && pointerInside {
+                NSCursor.setHiddenUntilMouseMoves(true)
+            }
         }
+    }
+
+    private func toggleVideoFullscreen() {
+        if videoFullscreen {
+            exitVideoFullscreen()
+        } else {
+            enterVideoFullscreen()
+        }
+    }
+
+    private func enterVideoFullscreen() {
+        videoFullscreen = true
+        revealControls()
+    }
+
+    private func exitVideoFullscreen() {
+        guard videoFullscreen else { return }
+        videoFullscreen = false
+        NSCursor.unhide()
+        revealControls()
     }
 
     private func leave() {
@@ -196,6 +396,40 @@ struct PlayerPage: View {
         lastResolution = nil
         lastQuality = nil
         session.sleep()
+    }
+
+    private func installKeyMonitor() {
+        removeKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard isActive else { return event }
+            if event.keyCode == 53, videoFullscreen {
+                exitVideoFullscreen()
+                return nil
+            }
+            if event.modifierFlags.contains(.command) { return event }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case " ":
+                session.togglePause()
+                revealControls(autoHide: !session.paused)
+                return nil
+            case "f":
+                toggleVideoFullscreen()
+                return nil
+            case "m":
+                session.toggleMute()
+                revealControls()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
     }
 
     private func start() async {
