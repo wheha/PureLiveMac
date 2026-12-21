@@ -25,7 +25,9 @@ final class PlayerNSView: NSView {
         wantsLayer = true
         layer = CALayer()
         layer?.backgroundColor = NSColor.black.cgColor
+        layer?.isOpaque = true
         avLayer.videoGravity = .resizeAspect
+        avLayer.isOpaque = true
     }
 
     required init?(coder: NSCoder) {
@@ -34,13 +36,15 @@ final class PlayerNSView: NSView {
 
     func attach(_ session: PlaybackSession) {
         self.session = session
-        if session.flvPlayer.displayLayer.superlayer == nil {
+        if !session.usesAVPlayer, session.flvPlayer.displayLayer.superlayer == nil {
             layer?.addSublayer(session.flvPlayer.displayLayer)
         }
-        if avLayer.superlayer == nil {
-            layer?.addSublayer(avLayer)
+        if session.usesAVPlayer {
+            if avLayer.superlayer == nil {
+                layer?.addSublayer(avLayer)
+            }
+            avLayer.player = session.avPlayer
         }
-        avLayer.player = session.avPlayer
     }
 
     override func layout() {
@@ -49,11 +53,23 @@ final class PlayerNSView: NSView {
     }
 
     func refresh() {
+        guard let session else { return }
+        attach(session)
         let bounds = self.bounds
-        session?.flvPlayer.displayLayer.frame = bounds
-        avLayer.frame = bounds
-        let useAV = session?.usesAVPlayer == true
-        avLayer.isHidden = !useAV
-        session?.flvPlayer.displayLayer.isHidden = useAV
+        let useAV = session.usesAVPlayer
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        if useAV {
+            avLayer.frame = bounds
+            avLayer.contentsScale = scale
+            avLayer.isHidden = false
+            session.flvPlayer.displayLayer.isHidden = true
+        } else {
+            let displayLayer = session.flvPlayer.displayLayer
+            displayLayer.frame = bounds
+            displayLayer.contentsScale = scale
+            displayLayer.isOpaque = true
+            displayLayer.isHidden = false
+            avLayer.isHidden = true
+        }
     }
 }
