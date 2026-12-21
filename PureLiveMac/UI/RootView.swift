@@ -233,6 +233,7 @@ struct RootView: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -251,6 +252,8 @@ struct RootView: View {
         .padding(.vertical, 8)
         .background(selected ? WhiteTheme.chipSelected : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture { selectRoom(room) }
     }
 
     private var searchField: some View {

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum RailItem: String, CaseIterable, Identifiable {
@@ -37,7 +38,7 @@ struct IconRail: View {
     @State private var hoverTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             ForEach(RailItem.allCases) { item in
                 railButton(item)
             }
@@ -46,29 +47,36 @@ struct IconRail: View {
         .padding(.top, 30)
         .frame(width: 64)
         .background(WhiteTheme.canvas)
-        .overlay(alignment: .topLeading) {
-            if let item = visibleTooltip {
-                tooltipLabel(item)
-                    .offset(x: 52, y: tooltipOffsetY(item))
-                    .allowsHitTesting(false)
-            }
-        }
+        .background(RailPointerMonitor(onPointerOutside: clearHover))
         .zIndex(40)
-        .onDisappear { hoverTask?.cancel() }
+        .onHover { inside in
+            if !inside { clearHover() }
+        }
+        .onDisappear { clearHover() }
     }
 
     private func railButton(_ item: RailItem) -> some View {
         Button {
+            clearHover()
             onSelect(item)
         } label: {
-            Image(systemName: item.icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(selection == item ? WhiteTheme.text : WhiteTheme.secondary)
-                .frame(width: 40, height: 40)
-                .background(selection == item ? WhiteTheme.selected : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(spacing: 2) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(selection == item ? WhiteTheme.text : WhiteTheme.secondary)
+                    .frame(width: 40, height: 40)
+                    .background(selection == item ? WhiteTheme.selected : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text(item.title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(visibleTooltip == item ? WhiteTheme.text : Color.clear)
+                    .frame(height: 12)
+                    .accessibilityHidden(visibleTooltip != item)
+            }
+            .frame(width: 56)
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .onHover { inside in
             hoverTask?.cancel()
             if inside {
@@ -79,31 +87,68 @@ struct IconRail: View {
                     tooltip = item
                 }
             } else if hovering == item {
-                hovering = nil
-                tooltip = nil
+                clearHover()
             }
         }
         .accessibilityLabel(item.title)
     }
 
-    private func tooltipLabel(_ item: RailItem) -> some View {
-        Text(item.title)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.86))
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .shadow(color: .black.opacity(0.18), radius: 6, y: 1)
-            .fixedSize()
-    }
-
-    private func tooltipOffsetY(_ item: RailItem) -> CGFloat {
-        let index = CGFloat(RailItem.allCases.firstIndex(of: item) ?? 0)
-        return 30 + index * 46 + 9
-    }
-
     private var visibleTooltip: RailItem? {
         forcedTooltip ?? tooltip
+    }
+
+    private func clearHover() {
+        hoverTask?.cancel()
+        hovering = nil
+        tooltip = nil
+    }
+}
+
+private struct RailPointerMonitor: NSViewRepresentable {
+    var onPointerOutside: () -> Void
+
+    func makeNSView(context: Context) -> MonitorView {
+        let view = MonitorView()
+        view.onPointerOutside = onPointerOutside
+        return view
+    }
+
+    func updateNSView(_ nsView: MonitorView, context: Context) {
+        nsView.onPointerOutside = onPointerOutside
+    }
+
+    final class MonitorView: NSView {
+        var onPointerOutside: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.acceptsMouseMovedEvents = true
+            if monitor == nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+                    self?.clearIfPointerOutside()
+                    return event
+                }
+            }
+            clearIfPointerOutside()
+        }
+
+        override func removeFromSuperview() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            super.removeFromSuperview()
+        }
+
+        private func clearIfPointerOutside() {
+            guard let window else { return }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if !bounds.contains(point) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onPointerOutside?()
+                }
+            }
+        }
     }
 }
