@@ -23,6 +23,7 @@ final class PlaybackSession: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var playGeneration = 0
     private var readyWatch: Task<Void, Never>?
+    private var triedLibmpv = false
 
     init() {
         mpvPlayer.onStatus = { [weak self] text in
@@ -39,7 +40,7 @@ final class PlaybackSession: ObservableObject {
             self?.decoderText = text
         }
         flvPlayer.onFailure = { [weak self] message in
-            self?.failOver(message)
+            self?.fallbackFromSystemPlayer(message)
         }
     }
 
@@ -112,23 +113,27 @@ final class PlaybackSession: ObservableObject {
             handleFailure("播放地址无效")
             return
         }
+        triedLibmpv = false
         let isHLS = line.format == .hls || line.url.lowercased().contains(".m3u8")
-        // On this VM the paravirtual GPU cannot use libmpv's GPU output, so the
-        // software renderer converts every frame on the CPU and hitches the
-        // main thread. Prefer the system hardware display path here. Real Macs
-        // still start with libmpv gpu-next.
-        if mpvPlayer.usesSoftwareRenderer {
-            if isHLS {
-                playHLSFallback(line, url: url)
-            } else {
-                playFLVFallback(line, url: url)
-            }
-            return
+        // System VideoToolbox display is the low-power path on both this VM and
+        // a physical Mac. libmpv stays as the fallback if that path fails.
+        if isHLS {
+            playHLSFallback(line, url: url)
+        } else {
+            playFLVFallback(line, url: url)
         }
-        statusText = "libmpv"
-        decoderText = "正在打开"
+    }
+
+    private func playLibmpv(_ line: PlayLine, url: URL) {
+        triedLibmpv = true
+        readyWatch?.cancel()
+        flvPlayer.stop()
+        avPlayer.pause()
+        avPlayer.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = false
+        statusText = "libmpv"
+        decoderText = "正在打开"
         let generation = playGeneration
         mpvPlayer.play(url: url, headers: line.headers)
         applyTransport()
@@ -139,6 +144,18 @@ final class PlaybackSession: ObservableObject {
                 self.handleFailure("libmpv 打开画面超时")
             }
         }
+    }
+
+    private func fallbackFromSystemPlayer(_ message: String) {
+        guard lines.indices.contains(lineIndex), let url = URL(string: lines[lineIndex].url) else {
+            failOver(message)
+            return
+        }
+        if !triedLibmpv {
+            playLibmpv(lines[lineIndex], url: url)
+            return
+        }
+        failOver(message)
     }
 
     private func playHLSFallback(_ line: PlayLine, url: URL) {
@@ -159,7 +176,7 @@ final class PlaybackSession: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.failOver("当前线路播放失败")
+                self?.fallbackFromSystemPlayer("当前线路播放失败")
             }
         }
         applyTransport()
@@ -182,16 +199,6 @@ final class PlaybackSession: ObservableObject {
         guard lines.indices.contains(lineIndex) else {
             errorText = message
             decoderText = "播放失败"
-            return
-        }
-        let line = lines[lineIndex]
-        let isHLS = line.format == .hls || line.url.lowercased().contains(".m3u8")
-        if !usesAVPlayer && !usesFLVFallback, let url = URL(string: line.url) {
-            if isHLS {
-                playHLSFallback(line, url: url)
-            } else {
-                playFLVFallback(line, url: url)
-            }
             return
         }
         failOver(message)
