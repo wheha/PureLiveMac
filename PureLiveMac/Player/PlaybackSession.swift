@@ -9,26 +9,38 @@ final class PlaybackSession: ObservableObject {
     @Published var errorText: String?
     @Published var qualityName = ""
     @Published var lineIndex = 0
+    @Published var usesAVPlayer = false
 
     let flvPlayer = FLVHardwarePlayer()
-    let avPlayer = AVPlayer()
+    private var avPlayerStorage: AVPlayer?
+
+    var avPlayer: AVPlayer {
+        if let avPlayerStorage { return avPlayerStorage }
+        let player = AVPlayer()
+        avPlayerStorage = player
+        return player
+    }
 
     private(set) var lines: [PlayLine] = []
     private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var playGeneration = 0
+    private var readyWatch: Task<Void, Never>?
+    private var triedFLV = false
 
     init() {
         flvPlayer.onStatus = { [weak self] text in
             self?.decoderText = text
         }
         flvPlayer.onFailure = { [weak self] message in
-            self?.failOver(message)
+            self?.fallbackFromSystemPlayer(message)
         }
     }
 
     func play(resolution: PlayResolution) {
         lines = resolution.lines
         qualityName = resolution.appliedQualityName
-        lineIndex = 0
+        lineIndex = preferredStartIndex()
         errorText = nil
         playCurrentLine()
     }
@@ -40,18 +52,19 @@ final class PlaybackSession: ObservableObject {
     }
 
     func stop() {
+        playGeneration += 1
+        readyWatch?.cancel()
+        readyWatch = nil
         flvPlayer.stop()
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
+        avPlayerStorage?.pause()
+        avPlayerStorage?.replaceCurrentItem(with: nil)
+        usesAVPlayer = false
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
-    }
-
-    var usesAVPlayer: Bool {
-        guard lines.indices.contains(lineIndex) else { return false }
-        return lines[lineIndex].format == .hls
+        statusObserver?.invalidate()
+        statusObserver = nil
     }
 
     private func playCurrentLine() {
@@ -61,30 +74,100 @@ final class PlaybackSession: ObservableObject {
             return
         }
         let line = lines[lineIndex]
-        statusText = line.format == .hls ? "系统播放器" : "FLV 硬解"
-        decoderText = "正在打开"
         guard let url = URL(string: line.url) else {
             failOver("播放地址无效")
             return
         }
-        if line.format == .hls || line.url.lowercased().contains(".m3u8") {
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
-            let item = AVPlayerItem(asset: asset)
-            avPlayer.replaceCurrentItem(with: item)
-            avPlayer.play()
-            decoderText = "HLS · VideoToolbox"
-            endObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemFailedToPlayToEndTime,
-                object: item,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.failOver("当前线路播放失败")
-                }
-            }
+        triedFLV = false
+        // Highest-quality FLV stays on the VideoToolbox display layer.
+        // HLS uses AVPlayer only when that line is the one being played.
+        if Self.isHLS(line) {
+            playHLS(line, url: url)
         } else {
-            flvPlayer.play(url: url, headers: line.headers)
+            playFLV(line, url: url)
         }
+    }
+
+    private func preferredStartIndex() -> Int {
+        if let hevc = lines.firstIndex(where: { Self.isFLV($0) && Self.isHEVC($0) }) {
+            return hevc
+        }
+        if let flv = lines.firstIndex(where: { Self.isFLV($0) }) {
+            return flv
+        }
+        if let hls = lines.firstIndex(where: { Self.isHLS($0) }) {
+            return hls
+        }
+        return 0
+    }
+
+    private static func isHLS(_ line: PlayLine) -> Bool {
+        line.format == .hls || line.url.lowercased().contains(".m3u8")
+    }
+
+    private static func isFLV(_ line: PlayLine) -> Bool {
+        line.format == .flv || line.url.lowercased().contains(".flv")
+    }
+
+    private static func isHEVC(_ line: PlayLine) -> Bool {
+        let codec = (line.codec ?? "").lowercased()
+        return codec.contains("hevc") || codec.contains("h265") || codec.contains("hev1")
+    }
+
+    private func fallbackFromSystemPlayer(_ message: String) {
+        if usesAVPlayer, !triedFLV, let flvIndex = lines.firstIndex(where: { Self.isFLV($0) }),
+           let url = URL(string: lines[flvIndex].url) {
+            lineIndex = flvIndex
+            playFLV(lines[flvIndex], url: url)
+            return
+        }
+        failOver(message)
+    }
+
+    private func playHLS(_ line: PlayLine, url: URL) {
+        readyWatch?.cancel()
+        flvPlayer.stop()
+        usesAVPlayer = true
+        statusText = "系统播放器"
+        decoderText = "HLS · VideoToolbox"
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
+        let item = AVPlayerItem(asset: asset)
+        avPlayer.replaceCurrentItem(with: item)
+        avPlayer.play()
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.fallbackFromSystemPlayer("当前线路播放失败")
+            }
+        }
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in
+                self?.fallbackFromSystemPlayer(item.error?.localizedDescription ?? "当前线路播放失败")
+            }
+        }
+        let generation = playGeneration
+        readyWatch = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self, !Task.isCancelled, self.playGeneration == generation, self.usesAVPlayer else { return }
+            if self.avPlayer.currentItem?.status != .readyToPlay {
+                self.fallbackFromSystemPlayer("系统播放器打开画面超时")
+            }
+        }
+    }
+
+    private func playFLV(_ line: PlayLine, url: URL) {
+        readyWatch?.cancel()
+        avPlayerStorage?.pause()
+        avPlayerStorage?.replaceCurrentItem(with: nil)
+        usesAVPlayer = false
+        triedFLV = true
+        statusText = "FLV 硬解"
+        decoderText = "正在打开"
+        flvPlayer.play(url: url, headers: line.headers)
     }
 
     private func failOver(_ message: String) {

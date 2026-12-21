@@ -11,6 +11,8 @@ struct PlayerPage: View {
     @State private var selectedQuality: LiveQuality?
     @State private var loading = true
     @State private var errorText: String?
+    @State private var lastResolution: PlayResolution?
+    @State private var lastQuality: LiveQuality?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -121,7 +123,20 @@ struct PlayerPage: View {
         do {
             let site = SiteRegistry.site(for: room.platform)
             let resolution = try await site.resolve(room: detail ?? room, quality: quality)
-            session.play(resolution: resolution)
+            // Refreshing the same 原画 must not stop and flush a picture that is
+            // already playing, or the viewer sees a black stall.
+            let alreadyShowingSameQuality = lastQuality?.id == quality.id
+                && lastResolution?.appliedQualityName == resolution.appliedQualityName
+                && session.qualityName == resolution.appliedQualityName
+                && session.errorText == nil
+            if alreadyShowingSameQuality {
+                lastResolution = resolution
+                lastQuality = quality
+            } else {
+                session.play(resolution: resolution)
+                lastResolution = resolution
+                lastQuality = quality
+            }
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
             }
