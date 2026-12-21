@@ -5,6 +5,7 @@ struct PlayerSurface: NSViewRepresentable {
     let session: PlaybackSession
     var usesAVPlayer: Bool
     var usesFLVFallback: Bool
+    var usesLibmpv: Bool
 
     func makeNSView(context: Context) -> PlayerNSView {
         let view = PlayerNSView()
@@ -36,16 +37,18 @@ final class PlayerNSView: NSView {
 
     func attach(_ session: PlaybackSession) {
         self.session = session
-        if session.mpvPlayer.videoLayer.superlayer == nil {
-            layer?.addSublayer(session.mpvPlayer.videoLayer)
-        }
-        if session.flvPlayer.displayLayer.superlayer == nil {
+        if session.usesFLVFallback, session.flvPlayer.displayLayer.superlayer == nil {
             layer?.addSublayer(session.flvPlayer.displayLayer)
         }
-        if avLayer.superlayer == nil {
-            layer?.addSublayer(avLayer)
+        if session.usesAVPlayer {
+            if avLayer.superlayer == nil {
+                layer?.addSublayer(avLayer)
+            }
+            avLayer.player = session.avPlayer
         }
-        avLayer.player = session.avPlayer
+        if session.usesLibmpv, session.mpvPlayer.videoLayer.superlayer == nil {
+            layer?.addSublayer(session.mpvPlayer.videoLayer)
+        }
     }
 
     override func layout() {
@@ -54,21 +57,33 @@ final class PlayerNSView: NSView {
     }
 
     func refresh() {
+        guard let session else { return }
+        attach(session)
         let bounds = self.bounds
-        if let videoLayer = session?.mpvPlayer.videoLayer {
+        let useAV = session.usesAVPlayer
+        let useFLV = session.usesFLVFallback
+        let useMPV = session.usesLibmpv
+        if useFLV {
+            session.flvPlayer.displayLayer.frame = bounds
+            session.flvPlayer.displayLayer.isHidden = false
+        } else {
+            session.flvPlayer.displayLayer.isHidden = true
+        }
+        if useAV {
+            avLayer.frame = bounds
+            avLayer.isHidden = false
+        } else {
+            avLayer.isHidden = true
+        }
+        if useMPV {
+            let videoLayer = session.mpvPlayer.videoLayer
             videoLayer.frame = bounds
+            videoLayer.isHidden = false
             let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             videoLayer.contentsScale = scale
             if let metalLayer = videoLayer as? CAMetalLayer {
                 metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
             }
         }
-        session?.flvPlayer.displayLayer.frame = bounds
-        avLayer.frame = bounds
-        let useAV = session?.usesAVPlayer == true
-        let useFLV = session?.usesFLVFallback == true
-        avLayer.isHidden = !useAV
-        session?.flvPlayer.displayLayer.isHidden = !useFLV
-        session?.mpvPlayer.videoLayer.isHidden = useAV || useFLV
     }
 }

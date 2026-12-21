@@ -1,7 +1,6 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import VideoToolbox
 
 /// Plays HTTP-FLV with the system decode path. Compressed H.264/HEVC samples
 /// are handed to AVSampleBufferDisplayLayer, which uses VideoToolbox.
@@ -139,7 +138,7 @@ final class FLVHardwarePlayer: NSObject {
         if codec == 7 {
             if packetType == 0 {
                 videoFormat = try avcFormat(body)
-                codecName = decodeLabel(codec: "H.264", format: videoFormat)
+                codecName = decodeLabel(codec: "H.264")
                 publishStatus()
             } else if packetType == 1, let videoFormat {
                 let pts = CMTime(value: CMTimeValue(tag.timestamp + signed24(composition)), timescale: 1000)
@@ -148,7 +147,7 @@ final class FLVHardwarePlayer: NSObject {
         } else if codec == 12 {
             if packetType == 0 {
                 videoFormat = try hevcFormat(body)
-                codecName = decodeLabel(codec: "HEVC", format: videoFormat)
+                codecName = decodeLabel(codec: "HEVC")
                 publishStatus()
             } else if packetType == 1, let videoFormat {
                 let pts = CMTime(value: CMTimeValue(tag.timestamp + signed24(composition)), timescale: 1000)
@@ -210,39 +209,11 @@ final class FLVHardwarePlayer: NSObject {
         publishStatus()
     }
 
-    private func decodeLabel(codec: String, format: CMVideoFormatDescription?) -> String {
-        guard let format, hardwareDecodeAvailable(for: format) else {
-            return "\(codec) · 软件解码"
-        }
+    private func decodeLabel(codec: String) -> String {
+        // AVSampleBufferDisplayLayer decodes through VideoToolbox. Creating a
+        // second decompression session just to label the path costs extra work
+        // at the start of every stream.
         return "\(codec) · VideoToolbox"
-    }
-
-    private func hardwareDecodeAvailable(for format: CMVideoFormatDescription) -> Bool {
-        var session: VTDecompressionSession?
-        let status = VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            formatDescription: format,
-            decoderSpecification: nil,
-            imageBufferAttributes: nil,
-            outputCallback: nil,
-            decompressionSessionOut: &session
-        )
-        guard status == noErr, let session else { return false }
-        defer { VTDecompressionSessionInvalidate(session) }
-        var property: Unmanaged<CFTypeRef>?
-        let copied = withUnsafeMutablePointer(to: &property) { pointer in
-            VTSessionCopyProperty(
-                session,
-                key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-                allocator: kCFAllocatorDefault,
-                valueOut: UnsafeMutableRawPointer(pointer)
-            )
-        }
-        guard copied == noErr, let property else { return true }
-        let value = property.takeRetainedValue()
-        if let flag = value as? Bool { return flag }
-        if let number = value as? NSNumber { return number.boolValue }
-        return true
     }
 
     private func publishStatus() {

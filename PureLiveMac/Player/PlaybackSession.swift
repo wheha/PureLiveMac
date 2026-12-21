@@ -14,24 +14,34 @@ final class PlaybackSession: ObservableObject {
     @Published var muted = false
     @Published var usesAVPlayer = false
     @Published var usesFLVFallback = false
+    @Published var usesLibmpv = false
 
-    let mpvPlayer = MPVLivePlayer()
+    private var mpvStorage: MPVLivePlayer?
     private(set) var flvPlayer = FLVHardwarePlayer()
     private(set) var avPlayer = AVPlayer()
 
+    var mpvPlayer: MPVLivePlayer {
+        if let mpvStorage { return mpvStorage }
+        let player = MPVLivePlayer()
+        player.onStatus = { [weak self] text in
+            self?.decoderText = text
+        }
+        player.onFailure = { [weak self] message in
+            self?.handleFailure(message)
+        }
+        mpvStorage = player
+        return player
+    }
+
     private(set) var lines: [PlayLine] = []
     private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
     private var playGeneration = 0
     private var readyWatch: Task<Void, Never>?
     private var triedLibmpv = false
+    private var triedFLV = false
 
     init() {
-        mpvPlayer.onStatus = { [weak self] text in
-            self?.decoderText = text
-        }
-        mpvPlayer.onFailure = { [weak self] message in
-            self?.handleFailure(message)
-        }
         bindFLVPlayer()
     }
 
@@ -47,7 +57,7 @@ final class PlaybackSession: ObservableObject {
     func play(resolution: PlayResolution) {
         lines = resolution.lines
         qualityName = resolution.appliedQualityName
-        lineIndex = 0
+        lineIndex = preferredStartIndex()
         errorText = nil
         paused = false
         playCurrentLine()
@@ -79,22 +89,26 @@ final class PlaybackSession: ObservableObject {
         playGeneration += 1
         readyWatch?.cancel()
         readyWatch = nil
-        mpvPlayer.stop()
+        mpvStorage?.stop()
         flvPlayer.stop()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = false
+        usesLibmpv = false
         paused = false
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
+        statusObserver?.invalidate()
+        statusObserver = nil
     }
 
     func sleep() {
         stop()
-        mpvPlayer.shutdown()
+        mpvStorage?.shutdown()
+        mpvStorage = nil
         flvPlayer = FLVHardwarePlayer()
         bindFLVPlayer()
         avPlayer = AVPlayer()
@@ -114,14 +128,34 @@ final class PlaybackSession: ObservableObject {
             return
         }
         triedLibmpv = false
-        let isHLS = line.format == .hls || line.url.lowercased().contains(".m3u8")
-        // System VideoToolbox display is the low-power path on both this VM and
-        // a physical Mac. libmpv stays as the fallback if that path fails.
+        triedFLV = false
+        let isHLS = Self.isHLS(line)
+        // Highest-quality FLV stays on the VideoToolbox display layer.
+        // HLS uses AVPlayer only when that line is the one being played.
+        // Measured HLS Energy Impact was higher on this Mac, so FLV stays first.
         if isHLS {
             playHLSFallback(line, url: url)
         } else {
             playFLVFallback(line, url: url)
         }
+    }
+
+    private func preferredStartIndex() -> Int {
+        if let flv = lines.firstIndex(where: { Self.isFLV($0) }) {
+            return flv
+        }
+        if let hls = lines.firstIndex(where: { Self.isHLS($0) }) {
+            return hls
+        }
+        return 0
+    }
+
+    private static func isHLS(_ line: PlayLine) -> Bool {
+        line.format == .hls || line.url.lowercased().contains(".m3u8")
+    }
+
+    private static func isFLV(_ line: PlayLine) -> Bool {
+        line.format == .flv || line.url.lowercased().contains(".flv")
     }
 
     private func playLibmpv(_ line: PlayLine, url: URL) {
@@ -132,6 +166,7 @@ final class PlaybackSession: ObservableObject {
         avPlayer.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = false
+        usesLibmpv = true
         statusText = "libmpv"
         decoderText = "正在打开"
         let generation = playGeneration
@@ -147,6 +182,12 @@ final class PlaybackSession: ObservableObject {
     }
 
     private func fallbackFromSystemPlayer(_ message: String) {
+        if usesAVPlayer, !triedFLV, let flvIndex = lines.firstIndex(where: { Self.isFLV($0) }),
+           let url = URL(string: lines[flvIndex].url) {
+            lineIndex = flvIndex
+            playFLVFallback(lines[flvIndex], url: url)
+            return
+        }
         guard lines.indices.contains(lineIndex), let url = URL(string: lines[lineIndex].url) else {
             failOver(message)
             return
@@ -160,10 +201,11 @@ final class PlaybackSession: ObservableObject {
 
     private func playHLSFallback(_ line: PlayLine, url: URL) {
         readyWatch?.cancel()
-        mpvPlayer.stop()
+        mpvStorage?.stop()
         flvPlayer.stop()
         usesAVPlayer = true
         usesFLVFallback = false
+        usesLibmpv = false
         statusText = "系统播放器"
         decoderText = "HLS · VideoToolbox"
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": line.headers])
@@ -179,16 +221,32 @@ final class PlaybackSession: ObservableObject {
                 self?.fallbackFromSystemPlayer("当前线路播放失败")
             }
         }
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in
+                self?.fallbackFromSystemPlayer(item.error?.localizedDescription ?? "当前线路播放失败")
+            }
+        }
+        let generation = playGeneration
+        readyWatch = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self, !Task.isCancelled, self.playGeneration == generation, self.usesAVPlayer else { return }
+            if self.avPlayer.currentItem?.status != .readyToPlay {
+                self.fallbackFromSystemPlayer("系统播放器打开画面超时")
+            }
+        }
         applyTransport()
     }
 
     private func playFLVFallback(_ line: PlayLine, url: URL) {
         readyWatch?.cancel()
-        mpvPlayer.stop()
+        mpvStorage?.stop()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
         usesAVPlayer = false
         usesFLVFallback = true
+        usesLibmpv = false
+        triedFLV = true
         statusText = "FLV 硬解"
         decoderText = "正在打开"
         flvPlayer.play(url: url, headers: line.headers)
@@ -209,19 +267,19 @@ final class PlaybackSession: ObservableObject {
         avPlayer.volume = audible
         avPlayer.isMuted = muted || volume == 0
         flvPlayer.setVolume(audible)
-        mpvPlayer.setVolume(audible)
-        mpvPlayer.setMuted(muted || volume == 0)
+        mpvStorage?.setVolume(audible)
+        mpvStorage?.setMuted(muted || volume == 0)
         if paused {
             avPlayer.pause()
             flvPlayer.setPaused(true)
-            mpvPlayer.setPaused(true)
+            mpvStorage?.setPaused(true)
         } else if usesAVPlayer {
             avPlayer.play()
             flvPlayer.setPaused(false)
-            mpvPlayer.setPaused(false)
+            mpvStorage?.setPaused(false)
         } else {
             flvPlayer.setPaused(false)
-            mpvPlayer.setPaused(false)
+            mpvStorage?.setPaused(false)
         }
     }
 

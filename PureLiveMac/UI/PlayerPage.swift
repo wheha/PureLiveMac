@@ -25,7 +25,8 @@ struct PlayerPage: View {
                 PlayerSurface(
                     session: session,
                     usesAVPlayer: session.usesAVPlayer,
-                    usesFLVFallback: session.usesFLVFallback
+                    usesFLVFallback: session.usesFLVFallback,
+                    usesLibmpv: session.usesLibmpv
                 )
             } else {
                 Color.black
