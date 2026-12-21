@@ -80,18 +80,12 @@ final class HuyaSite: LiveSite {
     func qualities(for room: LiveRoom) async throws -> [LiveQuality] {
         let snapshot = try await loadSnapshot(room.roomId)
         let rates = snapshot.rates.isEmpty ? [(name: "原画", bitRate: 0)] : snapshot.rates
-        var unique: [Int: String] = [:]
-        for rate in rates where rate.bitRate >= 0 && rate.name != "4K" {
-            if unique[rate.bitRate] == nil { unique[rate.bitRate] = rate.name }
-        }
-        return unique.map { bitRate, name in
-            LiveQuality(
-                id: "\(bitRate)",
-                name: name,
-                sort: bitRate == 0 ? 1 << 30 : bitRate,
-                requestValue: "\(bitRate)"
-            )
-        }.sorted { $0.sort > $1.sort }
+        return QualityPolicy.huyaQualities(rates: rates, loggedIn: AccountStore.shared.isLoggedIn(.huya))
+    }
+
+    func resetSession() {
+        viewerUID = nil
+        roomCache = [:]
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
@@ -159,9 +153,12 @@ final class HuyaSite: LiveSite {
 
     private func loadSnapshot(_ roomId: String, force: Bool = false) async throws -> HuyaRoomSnapshot {
         if !force, let cached = roomCache[roomId] { return cached }
+        var pageHeaders = ["User-Agent": pageUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
+        let loginCookie = AccountStore.shared.cookie(for: .huya)
+        if !loginCookie.isEmpty { pageHeaders["Cookie"] = loginCookie }
         let html = try await HTTPClient.getText(
             "https://www.huya.com/\(roomId)",
-            headers: ["User-Agent": pageUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
+            headers: pageHeaders
         )
         guard let roomJSON = jsonObject(in: html, after: "TT_ROOM_DATA"),
               let streamJSON = jsonObject(in: html, after: "stream:") else {
@@ -262,6 +259,9 @@ final class HuyaSite: LiveSite {
     }
 
     private func anonymousUID() async throws -> Int {
+        let login = AccountStore.shared.cookie(for: .huya)
+        if let uid = Int(CookieSupport.value(login, name: "yyuid")), uid > 0 { return uid }
+        if let uid = Int(CookieSupport.value(login, name: "udb_uid")), uid > 0 { return uid }
         if let viewerUID { return viewerUID }
         let json = try await HTTPClient.postJSON(
             "https://udblgn.huya.com/web/anonymousLogin",

@@ -9,6 +9,11 @@ protocol LiveSite: AnyObject {
     func detail(for room: LiveRoom) async throws -> LiveRoom
     func qualities(for room: LiveRoom) async throws -> [LiveQuality]
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution
+    func resetSession()
+}
+
+extension LiveSite {
+    func resetSession() {}
 }
 
 enum SiteRegistry {
@@ -24,6 +29,13 @@ enum SiteRegistry {
         case .huya: return huya
         case .douyin: return douyin
         }
+    }
+
+    static func resetSessions() {
+        bilibili.resetSession()
+        douyu.resetSession()
+        huya.resetSession()
+        douyin.resetSession()
     }
 
     /// Highest advertised quality. Douyu keeps the platform order, where the
