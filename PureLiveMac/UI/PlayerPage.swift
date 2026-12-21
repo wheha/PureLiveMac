@@ -23,6 +23,7 @@ struct PlayerPage: View {
     @State private var volumeExpanded = false
     @State private var pointerInside = false
     @State private var keyMonitor: Any?
+    @State private var refreshing = false
 
     var body: some View {
         windowedStage
@@ -251,6 +252,22 @@ struct PlayerPage: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.9))
 
+            Button {
+                Task { await refreshPlayback() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .rotationEffect(.degrees(refreshing ? 360 : 0))
+                    .animation(refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: refreshing)
+            }
+            .buttonStyle(.plain)
+            .disabled(refreshing)
+            .help("刷新到直播最新画面")
+            .accessibilityLabel("刷新")
+            .accessibilityIdentifier("player.refresh")
+
             Spacer()
 
             if !qualities.isEmpty {
@@ -403,6 +420,9 @@ struct PlayerPage: View {
                 session.toggleMute()
                 revealControls()
                 return nil
+            case "r":
+                Task { await refreshPlayback() }
+                return nil
             default:
                 return event
             }
@@ -445,6 +465,52 @@ struct PlayerPage: View {
             errorText = error.localizedDescription
         }
         loading = false
+        if isActive { revealControls() }
+    }
+
+    private func refreshPlayback() async {
+        guard isActive, !refreshing else { return }
+        refreshing = true
+        revealControls(autoHide: false)
+        errorText = nil
+        do {
+            let site = SiteRegistry.site(for: room.platform)
+            let fresh = try await site.detail(for: room)
+            detail = fresh
+            library.remember(fresh)
+            onDetail?(fresh)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
+            guard fresh.isLive else { throw SiteError.message("这个房间当前没有开播") }
+            let list = try await site.qualities(for: fresh)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
+            qualities = list.sorted { $0.sort > $1.sort }
+            guard let best = SiteRegistry.highestQuality(in: qualities) else {
+                throw SiteError.message("没有可用画质")
+            }
+            selectedQuality = best
+            let resolution = try await site.resolve(room: fresh, quality: best)
+            guard isActive else {
+                sleepPlayback()
+                return
+            }
+            // Reopen at the live edge. Keep the current picture until the new
+            // keyframe arrives, and stay on the highest granted quality.
+            session.play(resolution: resolution, reopen: true)
+            lastResolution = resolution
+            lastQuality = best
+            if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
+                selectedQuality = granted
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+        refreshing = false
         if isActive { revealControls() }
     }
 

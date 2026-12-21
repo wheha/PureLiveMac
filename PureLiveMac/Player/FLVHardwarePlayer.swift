@@ -43,8 +43,8 @@ final class FLVHardwarePlayer: NSObject {
         synchronizer.addRenderer(audioRenderer)
     }
 
-    func play(url: URL, headers: [String: String]) {
-        stop()
+    func play(url: URL, headers: [String: String], keepPicture: Bool = false) {
+        stop(removingDisplayedImage: !keepPicture)
         started = false
         videoFormat = nil
         audioFormat = nil
@@ -66,7 +66,7 @@ final class FLVHardwarePlayer: NSObject {
         }
     }
 
-    func stop() {
+    func stop(removingDisplayedImage: Bool = true) {
         task?.cancel()
         task = nil
         metricsTask?.cancel()
@@ -74,7 +74,9 @@ final class FLVHardwarePlayer: NSObject {
         synchronizer.rate = 0
         videoRenderer.stopRequestingMediaData()
         audioRenderer.stopRequestingMediaData()
-        videoRenderer.flush(removingDisplayedImage: true)
+        // Refresh keeps the last picture on screen until the new live-edge
+        // keyframe arrives, so the viewer does not sit on a black frame.
+        videoRenderer.flush(removingDisplayedImage: removingDisplayedImage)
         audioRenderer.flush()
         audioRenderer.volume = 0
         audioClock.reset()
