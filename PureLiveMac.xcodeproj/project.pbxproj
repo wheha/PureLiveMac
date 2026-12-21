@@ -14,6 +14,8 @@
 		0000000000000000000000CC /* FLVHardwarePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068 /* FLVHardwarePlayer.swift */; };
 		0000000000000000000000CD /* PlaybackSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069 /* PlaybackSession.swift */; };
 		0000000000000000000000CE /* PlayerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A /* PlayerSurface.swift */; };
+		0000000000000000000000E0 /* DisplayMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* DisplayMetrics.swift */; };
+		0000000000000000000000E1 /* MetalVideoDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* MetalVideoDisplay.swift */; };
 		0000000000000000000000CF /* BilibiliSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B /* BilibiliSite.swift */; };
 		0000000000000000000000D0 /* DouyuSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006C /* DouyuSite.swift */; };
 		0000000000000000000000D1 /* HuyaSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006D /* HuyaSite.swift */; };
@@ -54,6 +56,8 @@
 		000000000000000000000068 /* FLVHardwarePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLVHardwarePlayer.swift; sourceTree = "<group>"; };
 		000000000000000000000069 /* PlaybackSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSession.swift; sourceTree = "<group>"; };
 		00000000000000000000006A /* PlayerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerSurface.swift; sourceTree = "<group>"; };
+		000000000000000000000080 /* DisplayMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayMetrics.swift; sourceTree = "<group>"; };
+		000000000000000000000081 /* MetalVideoDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalVideoDisplay.swift; sourceTree = "<group>"; };
 		00000000000000000000006B /* BilibiliSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliSite.swift; sourceTree = "<group>"; };
 		00000000000000000000006C /* DouyuSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyuSite.swift; sourceTree = "<group>"; };
 		00000000000000000000006D /* HuyaSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuyaSite.swift; sourceTree = "<group>"; };
@@ -136,6 +140,8 @@
 				000000000000000000000068 /* FLVHardwarePlayer.swift */,
 				000000000000000000000069 /* PlaybackSession.swift */,
 				00000000000000000000006A /* PlayerSurface.swift */,
+				000000000000000000000080 /* DisplayMetrics.swift */,
+				000000000000000000000081 /* MetalVideoDisplay.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -252,6 +258,8 @@
 				0000000000000000000000CC /* FLVHardwarePlayer.swift in Sources */,
 				0000000000000000000000CD /* PlaybackSession.swift in Sources */,
 				0000000000000000000000CE /* PlayerSurface.swift in Sources */,
+				0000000000000000000000E0 /* DisplayMetrics.swift in Sources */,
+				0000000000000000000000E1 /* MetalVideoDisplay.swift in Sources */,
 				0000000000000000000000CF /* BilibiliSite.swift in Sources */,
 				0000000000000000000000D0 /* DouyuSite.swift in Sources */,
 				0000000000000000000000D1 /* HuyaSite.swift in Sources */,

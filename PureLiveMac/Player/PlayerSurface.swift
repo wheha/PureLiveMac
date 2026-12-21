@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 import SwiftUI
 
 struct PlayerSurface: NSViewRepresentable {
@@ -34,6 +35,10 @@ final class PlayerNSView: NSView {
 
     func attach(_ session: PlaybackSession) {
         self.session = session
+        let videoLayer = session.flvPlayer.videoLayer
+        if videoLayer.superlayer == nil {
+            layer?.addSublayer(videoLayer)
+        }
         if session.flvPlayer.displayLayer.superlayer == nil {
             layer?.addSublayer(session.flvPlayer.displayLayer)
         }
@@ -51,9 +56,18 @@ final class PlayerNSView: NSView {
     func refresh() {
         let bounds = self.bounds
         session?.flvPlayer.displayLayer.frame = bounds
+        session?.flvPlayer.videoLayer.frame = bounds
+        if let metalLayer = session?.flvPlayer.videoLayer as? CAMetalLayer {
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            metalLayer.contentsScale = scale
+        }
         avLayer.frame = bounds
         let useAV = session?.usesAVPlayer == true
+        let useMetal = session?.flvPlayer.displayPath == .metal
         avLayer.isHidden = !useAV
-        session?.flvPlayer.displayLayer.isHidden = useAV
+        session?.flvPlayer.displayLayer.isHidden = useAV || useMetal
+        if useMetal {
+            session?.flvPlayer.videoLayer.isHidden = useAV
+        }
     }
 }

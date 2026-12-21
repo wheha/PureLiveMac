@@ -1,31 +1,56 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import QuartzCore
 import VideoToolbox
 
 /// Plays HTTP-FLV with the system decode path. Compressed H.264/HEVC samples
 /// are handed to AVSampleBufferDisplayLayer, which uses VideoToolbox.
+/// `--display=metal` switches the picture to a Metal comparison path.
 final class FLVHardwarePlayer: NSObject {
     let displayLayer = AVSampleBufferDisplayLayer()
+    let metrics = DisplayMetrics()
     private let audioRenderer = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private var metalDisplay: MetalVideoDisplay?
     private var task: Task<Void, Never>?
+    private var firstFrameWatch: Task<Void, Never>?
+    private var metricsWatch: Task<Void, Never>?
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
     private var audioClock = AACSampleClock(sampleRate: 48_000, framesPerPacket: 1_024)
     private var started = false
+    private var sleepActivity: NSObjectProtocol?
     private(set) var codecName = "VideoToolbox"
     private(set) var audioReady = false
     private(set) var audioSampleRate = 0
+    private(set) var displayPath = DisplayPath.current
 
     var onStatus: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
 
+    var videoLayer: CALayer {
+        if displayPath == .metal, let metalDisplay {
+            return metalDisplay.layer
+        }
+        return displayLayer
+    }
+
     override init() {
         super.init()
         displayLayer.videoGravity = .resizeAspect
-        synchronizer.addRenderer(displayLayer)
+        displayLayer.preventsDisplaySleepDuringVideoPlayback = true
+        if displayPath == .metal {
+            metalDisplay = MetalVideoDisplay.make()
+            if metalDisplay == nil {
+                displayPath = .sampleBuffer
+            }
+        }
+        if displayPath == .sampleBuffer {
+            synchronizer.addRenderer(displayLayer)
+        }
         synchronizer.addRenderer(audioRenderer)
+        bindMetalCallbacks()
     }
 
     func play(url: URL, headers: [String: String]) {
@@ -36,6 +61,18 @@ final class FLVHardwarePlayer: NSObject {
         audioClock.reset()
         audioReady = false
         audioSampleRate = 0
+        displayPath = DisplayPath.current
+        if displayPath == .metal, metalDisplay == nil {
+            metalDisplay = MetalVideoDisplay.make()
+            bindMetalCallbacks()
+        }
+        if displayPath == .metal, metalDisplay == nil {
+            displayPath = .sampleBuffer
+            synchronizer.addRenderer(displayLayer)
+        }
+        metrics.reset(path: displayPath)
+        beginSleepActivity()
+        watchFirstSampleBufferFrame()
         task = Task { [weak self] in
             await self?.read(url: url, headers: headers)
         }
@@ -44,11 +81,18 @@ final class FLVHardwarePlayer: NSObject {
     func stop() {
         task?.cancel()
         task = nil
+        firstFrameWatch?.cancel()
+        firstFrameWatch = nil
+        metricsWatch?.cancel()
+        metricsWatch = nil
         synchronizer.rate = 0
         displayLayer.flushAndRemoveImage()
+        metalDisplay?.flush()
         audioRenderer.flush()
         audioClock.reset()
         started = false
+        endSleepActivity()
+        metrics.stop()
     }
 
     private func read(url: URL, headers: [String: String]) async {
@@ -136,6 +180,11 @@ final class FLVHardwarePlayer: NSObject {
                 try await enqueueVideo(body, format: videoFormat, pts: pts, keyframe: (data[data.startIndex] >> 4) == 1)
             }
         }
+        if packetType == 0, let videoFormat, displayPath == .metal {
+            try metalDisplay?.configure(format: videoFormat)
+            codecName = decodeLabel(codec: codec == 12 ? "HEVC" : "H.264", format: videoFormat)
+            publishStatus()
+        }
     }
 
     private func handleAudio(_ tag: FLVTag) async throws {
@@ -164,6 +213,11 @@ final class FLVHardwarePlayer: NSObject {
 
     private func enqueueVideo(_ data: Data, format: CMVideoFormatDescription, pts: CMTime, keyframe: Bool) async throws {
         let sample = try sampleBuffer(data, format: format, pts: pts, duration: CMTime(value: 1, timescale: 30), keyframe: keyframe)
+        if displayPath == .metal, let metalDisplay {
+            metalDisplay.decode(sample)
+            startIfNeeded(at: pts)
+            return
+        }
         await waitUntilReady { self.displayLayer.isReadyForMoreMediaData }
         displayLayer.enqueue(sample)
         startIfNeeded(at: pts)
@@ -189,13 +243,20 @@ final class FLVHardwarePlayer: NSObject {
         started = true
         synchronizer.setRate(1, time: time)
         publishStatus()
+        watchPerformanceMetrics()
     }
 
     private func decodeLabel(codec: String, format: CMVideoFormatDescription?) -> String {
-        guard let format, hardwareDecodeAvailable(for: format) else {
-            return "\(codec) · 软件解码"
+        let hardware: Bool
+        if displayPath == .metal {
+            hardware = metalDisplay?.hardwareAccelerated ?? false
+        } else if let format {
+            hardware = hardwareDecodeAvailable(for: format)
+        } else {
+            hardware = false
         }
-        return "\(codec) · VideoToolbox"
+        let decode = hardware ? "VideoToolbox" : "软件解码"
+        return "\(codec) · \(decode) · \(displayPath.label)"
     }
 
     private func hardwareDecodeAvailable(for format: CMVideoFormatDescription) -> Bool {
@@ -227,9 +288,92 @@ final class FLVHardwarePlayer: NSObject {
     }
 
     private func publishStatus() {
-        let text = codecName
+        metrics.noteCodec(codecName)
+        let text = metrics.snapshotLine()
         DispatchQueue.main.async { [weak self] in
             self?.onStatus?(text)
+        }
+    }
+
+    private func bindMetalCallbacks() {
+        metalDisplay?.onFirstFrame = { [weak self] in
+            self?.metrics.noteFirstFrame()
+            self?.publishStatus()
+        }
+        metalDisplay?.onDecode = { [weak self] in
+            self?.metrics.noteMetalDecode()
+        }
+        metalDisplay?.onDrop = { [weak self] in
+            self?.metrics.noteMetalDrop()
+        }
+        metalDisplay?.onPresent = { [weak self] in
+            guard let self else { return }
+            self.metrics.noteMetalPresent()
+            if self.metrics.presentedFrames == 1 || self.metrics.presentedFrames % 15 == 0 {
+                self.publishStatus()
+            }
+        }
+        metalDisplay?.onFailure = { [weak self] message in
+            Task { await self?.fail(message) }
+        }
+    }
+
+    private func watchFirstSampleBufferFrame() {
+        firstFrameWatch?.cancel()
+        guard displayPath == .sampleBuffer else { return }
+        firstFrameWatch = Task { [weak self] in
+            let deadline = Date().addingTimeInterval(12)
+            while !Task.isCancelled, Date() < deadline {
+                let ready: Bool
+                if #available(macOS 14.4, *) {
+                    ready = self?.displayLayer.isReadyForDisplay == true
+                } else {
+                    ready = self?.started == true
+                }
+                if ready {
+                    self?.metrics.noteFirstFrame()
+                    self?.publishStatus()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+    }
+
+    private func watchPerformanceMetrics() {
+        metricsWatch?.cancel()
+        guard displayPath == .sampleBuffer else { return }
+        metricsWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                if #available(macOS 14.4, *) {
+                    if let snapshot = await self.displayLayer.sampleBufferRenderer.videoPerformanceMetrics {
+                        self.metrics.applyPerformance(
+                            total: snapshot.totalNumberOfFrames,
+                            dropped: snapshot.numberOfDroppedFrames,
+                            corrupted: snapshot.numberOfCorruptedFrames,
+                            delay: snapshot.totalAccumulatedFrameDelay
+                        )
+                        self.publishStatus()
+                    }
+                }
+            }
+        }
+    }
+
+    private func beginSleepActivity() {
+        endSleepActivity()
+        sleepActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.idleDisplaySleepDisabled, .userInitiated],
+            reason: "live playback"
+        )
+    }
+
+    private func endSleepActivity() {
+        if let sleepActivity {
+            ProcessInfo.processInfo.endActivity(sleepActivity)
+            self.sleepActivity = nil
         }
     }
 
