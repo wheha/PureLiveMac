@@ -28,7 +28,9 @@ final class PlayerNSView: NSView {
         wantsLayer = true
         layer = CALayer()
         layer?.backgroundColor = NSColor.black.cgColor
+        layer?.isOpaque = true
         avLayer.videoGravity = .resizeAspect
+        avLayer.isOpaque = true
     }
 
     required init?(coder: NSCoder) {
@@ -63,14 +65,19 @@ final class PlayerNSView: NSView {
         let useAV = session.usesAVPlayer
         let useFLV = session.usesFLVFallback
         let useMPV = session.usesLibmpv
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         if useFLV {
-            session.flvPlayer.displayLayer.frame = bounds
-            session.flvPlayer.displayLayer.isHidden = false
+            let displayLayer = session.flvPlayer.displayLayer
+            displayLayer.frame = bounds
+            displayLayer.contentsScale = scale
+            displayLayer.isOpaque = true
+            displayLayer.isHidden = false
         } else {
             session.flvPlayer.displayLayer.isHidden = true
         }
         if useAV {
             avLayer.frame = bounds
+            avLayer.contentsScale = scale
             avLayer.isHidden = false
         } else {
             avLayer.isHidden = true

@@ -246,9 +246,21 @@ struct PlayerPage: View {
                 sleepPlayback()
                 return
             }
-            session.play(resolution: resolution)
-            lastResolution = resolution
-            lastQuality = quality
+            // Reopening a room starts the cached 原画 line immediately. Refreshing
+            // the same quality must not stop and flush that picture, or the
+            // viewer sees a black stall while the second open catches up.
+            let alreadyShowingSameQuality = lastQuality?.id == quality.id
+                && lastResolution?.appliedQualityName == resolution.appliedQualityName
+                && session.qualityName == resolution.appliedQualityName
+                && session.errorText == nil
+            if alreadyShowingSameQuality {
+                lastResolution = resolution
+                lastQuality = quality
+            } else {
+                session.play(resolution: resolution)
+                lastResolution = resolution
+                lastQuality = quality
+            }
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
             }
