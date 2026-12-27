@@ -225,4 +225,133 @@ final class LiveSyncControllerTests: XCTestCase {
         XCTAssertFalse(carousel.isLive)
         XCTAssertTrue(live.isLive)
     }
+
+    func testBilibiliAreaRoomsFallsBackToUserCoverSystemCoverAndRoomId() {
+        let list: [[String: Any]] = [
+            ["room_id": 201, "title": "t1", "uname": "u1", "cover": "", "user_cover": "https://i0.hdslb.com/user.jpg", "system_cover": "https://i0.hdslb.com/sys.jpg", "online": 10, "area_name": "单机游戏"],
+            ["roomid": 202, "title": "t2", "uname": "u2", "cover": "", "user_cover": "", "system_cover": "https://i0.hdslb.com/sys2.jpg?x=1", "online": 20, "area_name": "单机游戏"],
+        ]
+        let rooms = BilibiliSite.parseAreaRooms(from: list, appendThumbSuffix: true)
+        XCTAssertEqual(rooms.map(\.roomId), ["201", "202"])
+        XCTAssertEqual(rooms[0].cover, "https://i0.hdslb.com/user.jpg@400w.jpg")
+        XCTAssertEqual(rooms[1].cover, "https://i0.hdslb.com/sys2.jpg?x=1")
+    }
+
+    func testLiveRoomMergedPreservesCachedMetadataWhenOffline() {
+        let cached = LiveRoom(
+            platform: .douyin,
+            roomId: "12345",
+            title: "缓存标题",
+            nick: "缓存主播",
+            cover: "https://img.example.com/cover.jpg",
+            avatar: "https://img.example.com/avatar.jpg",
+            watching: "8888",
+            area: "英雄联盟",
+            status: .live
+        )
+        let offlineSparse = LiveRoom(
+            platform: .douyin,
+            roomId: "12345",
+            title: "12345",
+            nick: "",
+            cover: "",
+            avatar: "",
+            watching: "123",
+            area: "",
+            status: .offline
+        )
+        let mergedOffline = cached.merged(with: offlineSparse)
+        XCTAssertEqual(mergedOffline.status, .offline)
+        XCTAssertEqual(mergedOffline.title, "缓存标题")
+        XCTAssertEqual(mergedOffline.nick, "缓存主播")
+        XCTAssertEqual(mergedOffline.cover, "https://img.example.com/cover.jpg")
+        XCTAssertEqual(mergedOffline.avatar, "https://img.example.com/avatar.jpg")
+        XCTAssertEqual(mergedOffline.area, "英雄联盟")
+        XCTAssertEqual(mergedOffline.watching, "")
+
+        let liveUpdate = LiveRoom(
+            platform: .douyin,
+            roomId: "12345",
+            title: "新标题",
+            nick: "",
+            cover: "https://img.example.com/new.jpg",
+            avatar: "",
+            watching: "9999",
+            area: "单机游戏",
+            status: .live
+        )
+        let mergedLive = mergedOffline.merged(with: liveUpdate)
+        XCTAssertEqual(mergedLive.status, .live)
+        XCTAssertEqual(mergedLive.title, "新标题")
+        XCTAssertEqual(mergedLive.nick, "缓存主播")
+        XCTAssertEqual(mergedLive.cover, "https://img.example.com/new.jpg")
+        XCTAssertEqual(mergedLive.area, "单机游戏")
+        XCTAssertEqual(mergedLive.watching, "9999")
+    }
+
+    @MainActor
+    func testLibraryStoreAppliesRefreshedDetailsAndSortsFavoritesOnly() {
+        let suiteName = "purelive.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(defaults: defaults)
+        let roomA = LiveRoom(platform: .bilibili, roomId: "1", title: "A", nick: "nA", cover: "cA", avatar: "aA", watching: "100", area: "游戏", status: .live)
+        let roomB = LiveRoom(platform: .huya, roomId: "2", title: "B", nick: "nB", cover: "cB", avatar: "aB", watching: "200", area: "单机", status: .live)
+        // toggleFavorite inserts at index 0, so add B then A -> order is [A, B]
+        store.toggleFavorite(roomB)
+        store.toggleFavorite(roomA)
+        // remember inserts at index 0, so remember B then A -> order is [A, B]
+        store.remember(roomB)
+        store.remember(roomA)
+
+        let baseTime = Date(timeIntervalSince1970: 1_700_000_000)
+        let initial = store.preparedLibraryView(
+            from: store.favorites,
+            sortLiveFirst: true,
+            forceRefresh: false,
+            maxRefreshCount: store.favorites.count,
+            now: baseTime
+        )
+        XCTAssertEqual(initial.display.map(\.status), [.unknown, .unknown])
+        XCTAssertEqual(initial.targetsToRefresh.map(\.roomId), ["1", "2"])
+
+        let freshA = LiveRoom(platform: .bilibili, roomId: "1", title: "", nick: "", cover: "", avatar: "", watching: "50", area: "", status: .offline)
+        let freshB = LiveRoom(platform: .huya, roomId: "2", title: "B-live", nick: "", cover: "", avatar: "", watching: "300", area: "", status: .live)
+        store.applyRefreshedDetails([freshA, freshB], now: baseTime)
+
+        let favoritesView = store.preparedLibraryView(
+            from: store.favorites,
+            sortLiveFirst: true,
+            forceRefresh: false,
+            maxRefreshCount: store.favorites.count,
+            now: baseTime.addingTimeInterval(10)
+        )
+        XCTAssertEqual(favoritesView.display.map(\.roomId), ["2", "1"])
+        XCTAssertEqual(favoritesView.display.map(\.status), [.live, .offline])
+        XCTAssertTrue(favoritesView.targetsToRefresh.isEmpty)
+
+        let forcedFavorites = store.preparedLibraryView(
+            from: store.favorites,
+            sortLiveFirst: true,
+            forceRefresh: true,
+            maxRefreshCount: store.favorites.count,
+            now: baseTime.addingTimeInterval(10)
+        )
+        XCTAssertEqual(forcedFavorites.targetsToRefresh.count, 2)
+
+        let historyView = store.preparedLibraryView(
+            from: store.history,
+            sortLiveFirst: false,
+            forceRefresh: false,
+            maxRefreshCount: store.history.count,
+            now: baseTime.addingTimeInterval(10)
+        )
+        XCTAssertEqual(historyView.display.map(\.roomId), ["1", "2"])
+        XCTAssertEqual(historyView.display.map(\.status), [.offline, .live])
+        XCTAssertEqual(historyView.display[0].title, "A")
+        XCTAssertEqual(historyView.display[0].watching, "")
+        XCTAssertEqual(historyView.display[1].title, "B-live")
+        XCTAssertEqual(historyView.display[1].watching, "300")
+    }
 }

@@ -119,6 +119,9 @@ final class DouyuSite: LiveSite {
             ]
         )
         let info = JSONBox.dict(JSONBox.dict(json)["room"])
+        guard !info.isEmpty else {
+            throw SiteError.message("斗鱼房间信息为空")
+        }
         let live = JSONBox.int(info["show_status"]) == 1 && JSONBox.int(info["videoLoop"]) != 1
         let hot = JSONBox.dict(info["room_biz_all"])["hot"]
         return LiveRoom(
@@ -128,7 +131,7 @@ final class DouyuSite: LiveSite {
             nick: JSONBox.string(info["owner_name"]),
             cover: JSONBox.string(info["room_pic"]),
             avatar: JSONBox.string(info["avatar"]),
-            watching: JSONBox.string(hot),
+            watching: live ? JSONBox.string(hot) : "",
             area: JSONBox.string(info["second_lvl_name"]),
             status: live ? .live : .offline
         )

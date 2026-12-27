@@ -97,6 +97,12 @@ final class SiteResolveTests: XCTestCase {
         let childRooms = try await site.rooms(in: childArea, page: 1)
         XCTAssertFalse(childRooms.isEmpty, "B 站子分区(\(childArea.areaName))应能加载到直播间")
         XCTAssertTrue(childRooms.allSatisfy(\.isLive))
+
+        let standaloneAll = LiveArea(platform: .bilibili, areaId: "0", areaType: "6", areaName: "全部", typeName: "单机游戏")
+        let standaloneRooms = try await site.rooms(in: standaloneAll, page: 1)
+        XCTAssertFalse(standaloneRooms.isEmpty, "B 站单机游戏全部应能加载到直播间")
+        XCTAssertTrue(standaloneRooms.allSatisfy(\.isLive))
+        XCTAssertTrue(standaloneRooms.allSatisfy { !$0.cover.isEmpty }, "B 站单机游戏房间应包含封面地址")
     }
 
     func testDouyuRecommendExcludesVideoLoopRooms() async throws {

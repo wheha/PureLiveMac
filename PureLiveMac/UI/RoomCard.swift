@@ -4,6 +4,8 @@ struct RoomCard: View {
     let room: LiveRoom
     let favorite: Bool
     var showPlatformBadge: Bool = false
+    var showLiveStatusBadge: Bool = false
+    var isCheckingLiveStatus: Bool = false
     let onOpen: () -> Void
     let onFavorite: () -> Void
 
@@ -16,14 +18,8 @@ struct RoomCard: View {
 
                 VStack {
                     HStack(alignment: .top) {
-                        if !room.isLive {
-                            Text("未开播")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.56))
-                                .clipShape(RoundedRectangle(cornerRadius: AppleTheme.badgeCornerRadius, style: .continuous))
+                        if showLiveStatusBadge {
+                            liveStatusBadge
                         }
                         Spacer(minLength: 8)
                         if hovering || favorite {
@@ -124,7 +120,47 @@ struct RoomCard: View {
                 }
             }
             .clipped()
-            .opacity(room.isLive ? 1 : 0.65)
+            .opacity(coverOpacity)
+    }
+
+    private var coverOpacity: Double {
+        switch room.status {
+        case .live: return 1.0
+        case .unknown: return 0.90
+        case .offline, .carousel: return 0.65
+        }
+    }
+
+    private var liveStatusBadge: some View {
+        let dotColor: Color
+        let label: String
+        let textColor: Color
+        switch room.status {
+        case .live:
+            dotColor = AppleTheme.liveRed
+            label = "直播中"
+            textColor = .white.opacity(0.96)
+        case .unknown:
+            dotColor = Color.white.opacity(0.45)
+            label = isCheckingLiveStatus ? "检测中" : "状态未知"
+            textColor = .white.opacity(0.88)
+        case .offline, .carousel:
+            dotColor = Color.white.opacity(0.45)
+            label = "未开播"
+            textColor = .white.opacity(0.88)
+        }
+        return HStack(spacing: 4.5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(textColor)
+        }
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 3)
+        .background(Color.black.opacity(0.62))
+        .clipShape(RoundedRectangle(cornerRadius: AppleTheme.badgeCornerRadius, style: .continuous))
     }
 
     private var avatar: some View {

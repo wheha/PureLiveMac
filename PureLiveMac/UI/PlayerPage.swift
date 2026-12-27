@@ -583,7 +583,8 @@ struct PlayerPage: View {
         errorText = nil
         do {
             let site = SiteRegistry.site(for: room.platform)
-            let fresh = try await site.detail(for: room)
+            let rawFresh = try await site.detail(for: room)
+            let fresh = room.merged(with: rawFresh)
             detail = fresh
             library.remember(fresh)
             onDetail?(fresh)

@@ -60,6 +60,8 @@ struct RootView: View {
 
     @State private var showAccounts = false
     @State private var showSettings = false
+    @State private var libraryRefreshTask: Task<Void, Never>?
+    @State private var refreshingLibrary = false
 
     private var watching: Bool { selectedRoomID != nil }
 
@@ -278,11 +280,22 @@ struct RootView: View {
                     onToggleFullScreen: toggleVideoFullScreen,
                     onBack: returnToBrowse,
                     onDetail: { fresh in
-                        if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
-                            openedRooms[index] = fresh
+                        let merged = room.merged(with: fresh)
+                        if let index = openedRooms.firstIndex(where: { $0.id == merged.id }) {
+                            openedRooms[index] = merged
                         }
-                        if !fresh.isLive, !searching, case .platform = activeSection {
-                            rooms.removeAll { $0.id == fresh.id }
+                        library.updateDetail(merged)
+                        if !merged.isLive, !searching, case .platform = activeSection {
+                            rooms.removeAll { $0.id == merged.id }
+                        } else if !searching, (activeSection == .favorites || activeSection == .history) {
+                            let isFavorites = (activeSection == .favorites)
+                            let source = isFavorites ? library.favorites : library.history
+                            rooms = library.preparedLibraryView(
+                                from: source,
+                                sortLiveFirst: isFavorites,
+                                forceRefresh: false,
+                                maxRefreshCount: 0
+                            ).display
                         }
                     },
                     onPiPChanged: { active in
@@ -348,7 +361,7 @@ struct RootView: View {
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .help("刷新 (⌘R)")
-                .disabled(loading)
+                .disabled(loading || refreshingLibrary)
             }
 
             Button {
@@ -467,11 +480,16 @@ struct RootView: View {
                             RoomCard(
                                 room: room,
                                 favorite: library.isFavorite(room),
-                                showPlatformBadge: showsPlatformBadgeOnCards
+                                showPlatformBadge: showsPlatformBadgeOnCards,
+                                showLiveStatusBadge: showsLiveStatusBadgeOnCards,
+                                isCheckingLiveStatus: refreshingLibrary
                             ) {
                                 open(room)
                             } onFavorite: {
                                 library.toggleFavorite(room)
+                                if activeSection == .favorites && !searching {
+                                    rooms.removeAll { $0.id == room.id }
+                                }
                             }
                         }
                     }
@@ -547,6 +565,14 @@ struct RootView: View {
         }
     }
 
+    private var showsLiveStatusBadgeOnCards: Bool {
+        if searching { return true }
+        switch activeSection {
+        case .favorites, .history: return true
+        default: return false
+        }
+    }
+
     private var activeSubAreas: [LiveArea]? {
         guard case .category(let category) = chip else {
             return nil
@@ -604,6 +630,7 @@ struct RootView: View {
 
     private func selectPlatform(_ item: LivePlatform) {
         if isVideoFullScreen { exitVideoFullScreen() }
+        cancelLibraryRefresh()
         platform = item
         activeSection = .platform(item)
         chip = .recommend
@@ -618,6 +645,7 @@ struct RootView: View {
 
     private func selectCollection(_ target: SidebarDestination) {
         if isVideoFullScreen { exitVideoFullScreen() }
+        cancelLibraryRefresh()
         activeSection = target
         searching = false
         searchText = ""
@@ -738,26 +766,109 @@ struct RootView: View {
         }
     }
 
+    private func cancelLibraryRefresh() {
+        libraryRefreshTask?.cancel()
+        libraryRefreshTask = nil
+        refreshingLibrary = false
+    }
+
     private func reload(clearFirst: Bool) async {
         if searching { return }
-        if clearFirst {
-            rooms = []
-        }
-        loading = true
+        cancelLibraryRefresh()
         errorText = nil
-        defer { loading = false }
-        do {
-            switch activeSection {
-            case .favorites:
-                rooms = library.favorites
-            case .history:
-                rooms = library.history
-            case .platform, .room:
-                rooms = try await loadBrowseRooms()
+        switch activeSection {
+        case .favorites, .history:
+            let isFavorites = (activeSection == .favorites)
+            let source = isFavorites ? library.favorites : library.history
+            let prepared = library.preparedLibraryView(
+                from: source,
+                sortLiveFirst: isFavorites,
+                forceRefresh: !clearFirst,
+                maxRefreshCount: isFavorites ? source.count : 30
+            )
+            rooms = prepared.display
+            loading = false
+            if !prepared.targetsToRefresh.isEmpty {
+                startLibraryStatusRefresh(
+                    targets: prepared.targetsToRefresh,
+                    targetSection: activeSection
+                )
             }
-        } catch {
-            rooms = []
-            errorText = error.localizedDescription
+        case .platform, .room:
+            if clearFirst {
+                rooms = []
+            }
+            loading = true
+            defer { loading = false }
+            do {
+                rooms = try await loadBrowseRooms()
+            } catch {
+                rooms = []
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
+    private func startLibraryStatusRefresh(targets: [LiveRoom], targetSection: SidebarDestination) {
+        let isFavorites = (targetSection == .favorites)
+        refreshingLibrary = true
+        libraryRefreshTask = Task { @MainActor in
+            var iterator = targets.makeIterator()
+            var pendingBatch: [LiveRoom] = []
+
+            func flushBatch() {
+                guard !pendingBatch.isEmpty else { return }
+                library.applyRefreshedDetails(pendingBatch)
+                pendingBatch.removeAll(keepingCapacity: true)
+                guard !Task.isCancelled, activeSection == targetSection, !searching else { return }
+                let source = isFavorites ? library.favorites : library.history
+                rooms = library.preparedLibraryView(
+                    from: source,
+                    sortLiveFirst: isFavorites,
+                    forceRefresh: false,
+                    maxRefreshCount: 0
+                ).display
+            }
+
+            await withTaskGroup(of: LiveRoom?.self) { group in
+                let maxConcurrent = min(6, targets.count)
+                for _ in 0..<maxConcurrent {
+                    guard let target = iterator.next() else { break }
+                    group.addTask {
+                        guard !Task.isCancelled else { return nil }
+                        let site = SiteRegistry.site(for: target.platform)
+                        guard let fresh = try? await site.detail(for: target) else { return nil }
+                        return target.merged(with: fresh)
+                    }
+                }
+
+                for await refreshed in group {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+                    if let refreshed {
+                        pendingBatch.append(refreshed)
+                        if pendingBatch.count >= 4 {
+                            flushBatch()
+                        }
+                    }
+                    if let next = iterator.next() {
+                        group.addTask {
+                            guard !Task.isCancelled else { return nil }
+                            let site = SiteRegistry.site(for: next.platform)
+                            guard let fresh = try? await site.detail(for: next) else { return nil }
+                            return next.merged(with: fresh)
+                        }
+                    }
+                }
+            }
+
+            flushBatch()
+            if !Task.isCancelled {
+                refreshingLibrary = false
+                libraryRefreshTask = nil
+            }
         }
     }
 
@@ -819,6 +930,7 @@ struct RootView: View {
     }
 
     private func search() async {
+        cancelLibraryRefresh()
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         selectedRoomID = nil
         guard !keyword.isEmpty else {

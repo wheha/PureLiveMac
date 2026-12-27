@@ -78,6 +78,27 @@ struct LiveRoom: Identifiable, Hashable, Codable {
     var status: LiveStatus
 
     var isLive: Bool { status == .live }
+
+    func merged(with fresh: LiveRoom) -> LiveRoom {
+        let freshTitle = fresh.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshNick = fresh.nick.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshCover = fresh.cover.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshAvatar = fresh.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshArea = fresh.area.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshWatching = fresh.watching.trimmingCharacters(in: .whitespacesAndNewlines)
+        let useFreshTitle = !freshTitle.isEmpty && !(freshTitle == fresh.roomId && !title.isEmpty)
+        return LiveRoom(
+            platform: platform,
+            roomId: fresh.roomId.isEmpty ? roomId : fresh.roomId,
+            title: useFreshTitle ? freshTitle : title,
+            nick: freshNick.isEmpty ? nick : freshNick,
+            cover: freshCover.isEmpty ? cover : freshCover,
+            avatar: freshAvatar.isEmpty ? avatar : freshAvatar,
+            watching: fresh.isLive ? (freshWatching.isEmpty ? watching : freshWatching) : "",
+            area: freshArea.isEmpty ? area : freshArea,
+            status: fresh.status
+        )
+    }
 }
 
 enum StreamFormat: String, Codable {

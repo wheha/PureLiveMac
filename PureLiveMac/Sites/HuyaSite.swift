@@ -7,6 +7,7 @@ final class HuyaSite: LiveSite {
     private let pageUA = "HYSDK(Windows,30000002)_APP(pc_exe&7100004&official)_SDK(trans&2.40.0.6448)"
     private var viewerUID: Int?
     private let signatureLock = NSLock()
+    private let cacheLock = NSLock()
     private var lastSignatureMillis = 0
     private var roomCache: [String: HuyaRoomSnapshot] = [:]
 
@@ -74,7 +75,7 @@ final class HuyaSite: LiveSite {
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {
-        let snapshot = try await loadSnapshot(room.roomId)
+        let snapshot = try await loadSnapshot(room.roomId, force: true)
         return snapshot.room
     }
 
@@ -85,8 +86,10 @@ final class HuyaSite: LiveSite {
     }
 
     func resetSession() {
-        viewerUID = nil
-        roomCache = [:]
+        withCacheLock {
+            viewerUID = nil
+            roomCache = [:]
+        }
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
@@ -198,7 +201,7 @@ final class HuyaSite: LiveSite {
     }
 
     private func loadSnapshot(_ roomId: String, force: Bool = false) async throws -> HuyaRoomSnapshot {
-        if !force, let cached = roomCache[roomId] { return cached }
+        if !force, let cached = withCacheLock({ roomCache[roomId] }) { return cached }
         var pageHeaders = ["User-Agent": pageUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
         let loginCookie = AccountStore.shared.cookie(for: .huya)
         if !loginCookie.isEmpty { pageHeaders["Cookie"] = loginCookie }
@@ -206,15 +209,22 @@ final class HuyaSite: LiveSite {
             "https://www.huya.com/\(roomId)",
             headers: pageHeaders
         )
-        guard let roomJSON = jsonObject(in: html, after: "TT_ROOM_DATA"),
-              let streamJSON = jsonObject(in: html, after: "stream:") else {
-            throw SiteError.message("虎牙房间页没有直播流信息")
+        guard let roomJSON = jsonObject(in: html, after: "TT_ROOM_DATA") else {
+            throw SiteError.message("虎牙房间页没有房间信息")
         }
         let roomData = JSONBox.dict(try JSONSerialization.jsonObject(with: Data(roomJSON.utf8)))
-        let streamRoot = JSONBox.dict(try JSONSerialization.jsonObject(with: Data(streamJSON.utf8)))
+        let living = JSONBox.string(roomData["state"]) == "ON"
+            && JSONBox.string(roomData["isReplay"]) != "1"
+            && (roomData["isReplay"] as? Bool) != true
+        var streamRoot: [String: Any] = [:]
+        if let streamJSON = jsonObject(in: html, after: "stream:"),
+           let parsed = try? JSONSerialization.jsonObject(with: Data(streamJSON.utf8)) {
+            streamRoot = JSONBox.dict(parsed)
+        } else if living {
+            throw SiteError.message("虎牙房间页没有直播流信息")
+        }
         let streamData = JSONBox.dict(JSONBox.array(streamRoot["data"]).first)
         let liveInfo = JSONBox.dict(streamData["gameLiveInfo"])
-        let living = JSONBox.string(roomData["state"]) == "ON" && JSONBox.string(roomData["isReplay"]) != "1" && (roomData["isReplay"] as? Bool) != true
         var lines: [HuyaLine] = []
         var presenter = 0
         if living {
@@ -240,19 +250,25 @@ final class HuyaSite: LiveSite {
             return (name, JSONBox.int(row["iBitRate"]) ?? 0)
         }
         let title = JSONBox.string(liveInfo["introduction"])
+        let nick = JSONBox.string(liveInfo["nick"])
+        let cover = JSONBox.string(liveInfo["screenshot"])
+        let avatar = JSONBox.string(liveInfo["avatar180"])
+        let area = JSONBox.string(liveInfo["gameFullName"])
         let room = LiveRoom(
             platform: .huya,
             roomId: roomId,
             title: title.isEmpty ? JSONBox.string(roomData["intro"]) : title,
-            nick: JSONBox.string(liveInfo["nick"]),
-            cover: JSONBox.string(liveInfo["screenshot"]),
-            avatar: JSONBox.string(liveInfo["avatar180"]),
-            watching: JSONBox.string(liveInfo["totalCount"]),
-            area: JSONBox.string(liveInfo["gameFullName"]),
+            nick: nick.isEmpty ? JSONBox.string(roomData["nick"]) : nick,
+            cover: cover.isEmpty ? JSONBox.string(roomData["screenshot"]) : cover,
+            avatar: avatar.isEmpty ? JSONBox.string(roomData["avatar"]) : avatar,
+            watching: living ? JSONBox.string(liveInfo["totalCount"]) : "",
+            area: area.isEmpty ? JSONBox.string(roomData["gameFullName"]) : area,
             status: living ? .live : .offline
         )
         let snapshot = HuyaRoomSnapshot(room: room, lines: lines, rates: rates)
-        roomCache[roomId] = snapshot
+        withCacheLock {
+            roomCache[roomId] = snapshot
+        }
         return snapshot
     }
 
@@ -311,7 +327,7 @@ final class HuyaSite: LiveSite {
         let login = AccountStore.shared.cookie(for: .huya)
         if let uid = Int(CookieSupport.value(login, name: "yyuid")), uid > 0 { return uid }
         if let uid = Int(CookieSupport.value(login, name: "udb_uid")), uid > 0 { return uid }
-        if let viewerUID { return viewerUID }
+        if let cachedUID = withCacheLock({ viewerUID }) { return cachedUID }
         let json = try await HTTPClient.postJSON(
             "https://udblgn.huya.com/web/anonymousLogin",
             object: ["appId": 5002, "byPass": 3, "context": "", "version": "2.4", "data": [:] as [String: String]],
@@ -324,8 +340,16 @@ final class HuyaSite: LiveSite {
         guard let uid = JSONBox.int(JSONBox.dict(JSONBox.dict(json)["data"])["uid"]), uid > 0 else {
             throw SiteError.message("虎牙匿名身份获取失败")
         }
-        viewerUID = uid
+        withCacheLock {
+            viewerUID = uid
+        }
         return uid
+    }
+
+    private func withCacheLock<T>(_ body: () -> T) -> T {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return body()
     }
 
     private func rotateUID(_ value: Int) -> Int {

@@ -4,6 +4,7 @@ final class DouyinSite: LiveSite {
     let platform: LivePlatform = .douyin
 
     private let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    private let stateLock = NSLock()
     private var cookie = ""
     private var categoryCache: [LiveCategory] = []
     private var snapshots: [String: DouyinSnapshot] = [:]
@@ -35,7 +36,7 @@ final class DouyinSite: LiveSite {
             return LiveCategory(id: id, name: name, platform: .douyin, children: children)
         }
         guard !categories.isEmpty else { throw SiteError.message("抖音分区列表为空") }
-        categoryCache = categories
+        withStateLock { categoryCache = categories }
         return categories
     }
 
@@ -101,7 +102,8 @@ final class DouyinSite: LiveSite {
         }
         absorb((try? await recommend(page: 1)) ?? [], requireKeyword: true)
 
-        let categories = categoryCache.isEmpty ? ((try? await categories()) ?? []) : categoryCache
+        let cachedCategories = withStateLock { categoryCache }
+        let categories = cachedCategories.isEmpty ? ((try? await categories()) ?? []) : cachedCategories
         for category in categories {
             let areas = category.children.filter {
                 $0.areaName.localizedCaseInsensitiveContains(trimmed) || category.name.localizedCaseInsensitiveContains(trimmed)
@@ -122,7 +124,7 @@ final class DouyinSite: LiveSite {
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {
-        try await loadSnapshot(room.roomId).room
+        try await loadSnapshot(room.roomId, force: true).room
     }
 
     func qualities(for room: LiveRoom) async throws -> [LiveQuality] {
@@ -161,7 +163,7 @@ final class DouyinSite: LiveSite {
     }
 
     private func loadSnapshot(_ roomId: String, force: Bool = false) async throws -> DouyinSnapshot {
-        if !force, let cached = snapshots[roomId] { return cached }
+        if !force, let cached = withStateLock({ snapshots[roomId] }) { return cached }
         let html = try await HTTPClient.getText(
             "https://live.douyin.com/\(roomId)",
             headers: try await headers(referer: "https://live.douyin.com/")
@@ -173,10 +175,12 @@ final class DouyinSite: LiveSite {
         let streams = streamMap(in: html)
         let names = qualityNames(in: html)
         let qualities = rankedQualities(streams: streams, names: names)
-        guard !qualities.isEmpty else { throw SiteError.message("抖音房间页没有直播流") }
+        if qualities.isEmpty && roomData.isEmpty && owner.isEmpty && roomInfo.isEmpty {
+            throw SiteError.message("抖音房间页没有直播信息")
+        }
 
         let statusCode = JSONBox.int(roomData["status"])
-        let live = statusCode == nil || statusCode == 2
+        let live = (statusCode == nil || statusCode == 2) && !qualities.isEmpty
         let room = LiveRoom(
             platform: .douyin,
             roomId: firstText([roomInfo["web_rid"], owner["web_rid"], roomId]),
@@ -184,7 +188,7 @@ final class DouyinSite: LiveSite {
             nick: firstText([owner["nickname"]]),
             cover: firstImage(roomData["cover"]),
             avatar: firstImage(owner["avatar_thumb"]),
-            watching: firstText([roomData["user_count_str"], roomData["user_count"]]),
+            watching: live ? firstText([roomData["user_count_str"], roomData["user_count"]]) : "",
             area: "",
             status: live ? .live : .offline
         )
@@ -193,7 +197,9 @@ final class DouyinSite: LiveSite {
             urls[quality.id] = playableURLs(JSONBox.dict(streams[quality.id]))
         }
         let snapshot = DouyinSnapshot(room: room, qualities: qualities, urls: urls)
-        snapshots[roomId] = snapshot
+        withStateLock {
+            snapshots[roomId] = snapshot
+        }
         return snapshot
     }
 
@@ -407,27 +413,40 @@ final class DouyinSite: LiveSite {
     }
 
     private func headers(referer: String = "https://live.douyin.com") async throws -> [String: String] {
-        if cookie.isEmpty {
+        var currentCookie = withStateLock { cookie }
+        if currentCookie.isEmpty {
             let (_, response) = try await HTTPClient.getResponse(
                 "https://live.douyin.com/",
                 query: ["from_nav": "1"],
                 headers: ["User-Agent": userAgent, "Referer": "https://live.douyin.com"]
             )
-            cookie = anonymousCookie(from: response)
+            let fetched = anonymousCookie(from: response)
+            withStateLock {
+                cookie = fetched
+            }
+            currentCookie = fetched
         }
         var headers = [
             "User-Agent": userAgent,
             "Referer": referer,
             "Authority": "live.douyin.com",
         ]
-        let merged = CookieSupport.merge(cookie, AccountStore.shared.cookie(for: .douyin))
+        let merged = CookieSupport.merge(currentCookie, AccountStore.shared.cookie(for: .douyin))
         if !merged.isEmpty { headers["Cookie"] = merged }
         return headers
     }
 
     func resetSession() {
-        cookie = ""
-        snapshots = [:]
+        withStateLock {
+            cookie = ""
+            snapshots = [:]
+        }
+    }
+
+    private func withStateLock<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body()
     }
 
     private func anonymousCookie(from response: HTTPURLResponse) -> String {

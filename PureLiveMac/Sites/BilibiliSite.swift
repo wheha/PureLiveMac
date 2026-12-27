@@ -52,31 +52,71 @@ final class BilibiliSite: LiveSite {
     }
 
     func rooms(in area: LiveArea, page: Int) async throws -> [LiveRoom] {
-        let base = "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList"
-        for attempt in 0..<2 {
-            let force = attempt > 0
-            let webId = (try? await fetchAccessId(forceRefresh: force)) ?? ""
-            var params: [String: String] = [
-                "platform": "web",
-                "parent_area_id": area.areaType,
-                "area_id": area.areaId,
-                "sort_type": "online",
-                "page": "\(page)",
-            ]
-            if !webId.isEmpty {
-                params["w_webid"] = webId
-            }
-            let url = try await signedURL(base: base, params: params, forceRefresh: force)
-            let json = try await HTTPClient.getJSON(url, headers: try await headers())
+        var primarySucceededEmpty = false
+        let lightweightHeaders = [
+            "User-Agent": userAgent,
+            "Referer": "https://live.bilibili.com/",
+        ]
+        do {
+            let json = try await HTTPClient.getJSON(
+                "https://api.live.bilibili.com/room/v3/area/getRoomList",
+                query: [
+                    "platform": "web",
+                    "parent_area_id": area.areaType,
+                    "area_id": area.areaId,
+                    "sort_type": "online",
+                    "page": "\(page)",
+                    "page_size": "30",
+                ],
+                headers: lightweightHeaders
+            )
             let root = JSONBox.dict(json)
             let code = JSONBox.int(root["code"]) ?? -1
             if code == 0 {
                 let list = JSONBox.array(JSONBox.dict(root["data"])["list"])
-                return Self.parseAreaRooms(from: list, appendThumbSuffix: true)
+                let rooms = Self.parseAreaRooms(from: list, appendThumbSuffix: true)
+                if !rooms.isEmpty || page > 1 {
+                    return rooms
+                }
+                primarySucceededEmpty = true
             }
-            if attempt == 0 { continue }
-            throw SiteError.message("哔哩哔哩分区加载失败（code \(code)）")
+        } catch {
+            // Fall back to the signed second/getList endpoint below.
         }
+
+        let base = "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList"
+        for attempt in 0..<2 {
+            let force = attempt > 0
+            do {
+                let webId = (try? await fetchAccessId(forceRefresh: force)) ?? ""
+                var params: [String: String] = [
+                    "platform": "web",
+                    "parent_area_id": area.areaType,
+                    "area_id": area.areaId,
+                    "sort_type": "online",
+                    "page": "\(page)",
+                ]
+                if !webId.isEmpty {
+                    params["w_webid"] = webId
+                }
+                let url = try await signedURL(base: base, params: params, forceRefresh: force)
+                let json = try await HTTPClient.getJSON(url, headers: try await headers())
+                let root = JSONBox.dict(json)
+                let code = JSONBox.int(root["code"]) ?? -1
+                if code == 0 {
+                    let list = JSONBox.array(JSONBox.dict(root["data"])["list"])
+                    return Self.parseAreaRooms(from: list, appendThumbSuffix: true)
+                }
+                if attempt == 0 { continue }
+                if primarySucceededEmpty { return [] }
+                throw SiteError.message("哔哩哔哩分区加载失败（code \(code)）")
+            } catch {
+                if attempt == 0 { continue }
+                if primarySucceededEmpty { return [] }
+                throw error
+            }
+        }
+        if primarySucceededEmpty { return [] }
         throw SiteError.message("哔哩哔哩分区加载失败")
     }
 
@@ -108,24 +148,71 @@ final class BilibiliSite: LiveSite {
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {
-        let info = try await roomInfo(room.roomId)
-        let roomInfo = JSONBox.dict(info["room_info"])
-        let anchor = JSONBox.dict(JSONBox.dict(info["anchor_info"])["base_info"])
+        do {
+            let info = try await roomInfo(room.roomId)
+            let roomInfo = JSONBox.dict(info["room_info"])
+            let anchor = JSONBox.dict(JSONBox.dict(info["anchor_info"])["base_info"])
+            let status: LiveStatus
+            switch JSONBox.int(roomInfo["live_status"]) {
+            case 1: status = .live
+            case 2: status = .carousel
+            default: status = .offline
+            }
+            return LiveRoom(
+                platform: .bilibili,
+                roomId: room.roomId,
+                title: JSONBox.string(roomInfo["title"]),
+                nick: JSONBox.string(anchor["uname"]),
+                cover: JSONBox.string(roomInfo["cover"]),
+                avatar: JSONBox.string(anchor["face"]),
+                watching: status == .live ? JSONBox.string(roomInfo["online"]) : "",
+                area: JSONBox.string(roomInfo["area_name"]),
+                status: status
+            )
+        } catch {
+            return try await roomInfoFallback(for: room)
+        }
+    }
+
+    private func roomInfoFallback(for room: LiveRoom) async throws -> LiveRoom {
+        let json = try await HTTPClient.getJSON(
+            "https://api.live.bilibili.com/room/v1/Room/get_info",
+            query: ["room_id": room.roomId],
+            headers: [
+                "User-Agent": userAgent,
+                "Referer": "https://live.bilibili.com/",
+            ]
+        )
+        let root = JSONBox.dict(json)
+        let code = JSONBox.int(root["code"]) ?? -1
+        guard code == 0 else {
+            throw SiteError.message("哔哩哔哩房间信息失败（code \(code)）")
+        }
+        let data = JSONBox.dict(root["data"])
+        guard !data.isEmpty else {
+            throw SiteError.message("哔哩哔哩房间信息为空")
+        }
         let status: LiveStatus
-        switch JSONBox.int(roomInfo["live_status"]) {
+        switch JSONBox.int(data["live_status"]) {
         case 1: status = .live
         case 2: status = .carousel
         default: status = .offline
         }
+        let cover = [
+            JSONBox.string(data["user_cover"]),
+            JSONBox.string(data["keyframe"]),
+            room.cover,
+        ].first { !$0.isEmpty } ?? ""
+        let resolvedRoomId = JSONBox.string(data["room_id"])
         return LiveRoom(
             platform: .bilibili,
-            roomId: room.roomId,
-            title: JSONBox.string(roomInfo["title"]),
-            nick: JSONBox.string(anchor["uname"]),
-            cover: JSONBox.string(roomInfo["cover"]),
-            avatar: JSONBox.string(anchor["face"]),
-            watching: JSONBox.string(roomInfo["online"]),
-            area: JSONBox.string(roomInfo["area_name"]),
+            roomId: resolvedRoomId.isEmpty ? room.roomId : resolvedRoomId,
+            title: JSONBox.string(data["title"]),
+            nick: room.nick,
+            cover: cover,
+            avatar: room.avatar,
+            watching: status == .live ? JSONBox.string(data["online"]) : "",
+            area: JSONBox.string(data["area_name"]),
             status: status
         )
     }
@@ -340,14 +427,19 @@ final class BilibiliSite: LiveSite {
     static func parseAreaRooms(from list: [Any], appendThumbSuffix: Bool) -> [LiveRoom] {
         list.compactMap { item -> LiveRoom? in
             let row = JSONBox.dict(item)
-            let roomId = JSONBox.string(row["roomid"])
+            let roomIdRaw = JSONBox.string(row["roomid"])
+            let roomId = roomIdRaw.isEmpty ? JSONBox.string(row["room_id"]) : roomIdRaw
             guard !roomId.isEmpty else { return nil }
             if row["live_status"] != nil, JSONBox.int(row["live_status"]) != 1 {
                 return nil
             }
-            let coverRaw = JSONBox.string(row["cover"])
+            let coverRaw = [
+                JSONBox.string(row["cover"]),
+                JSONBox.string(row["user_cover"]),
+                JSONBox.string(row["system_cover"]),
+            ].first { !$0.isEmpty } ?? ""
             let cover: String
-            if appendThumbSuffix, !coverRaw.isEmpty, !coverRaw.contains("@") {
+            if appendThumbSuffix, !coverRaw.isEmpty, !coverRaw.contains("@"), !coverRaw.contains("?") {
                 cover = coverRaw + "@400w.jpg"
             } else {
                 cover = coverRaw
