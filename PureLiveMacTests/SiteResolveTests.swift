@@ -69,6 +69,9 @@ final class SiteResolveTests: XCTestCase {
         let site = DouyuSite()
         let categories = try await site.categories()
         XCTAssertFalse(categories.isEmpty, "斗鱼分区列表不应为空")
+        let topNames = Set(categories.prefix(3).map(\.name))
+        let gameNames: Set<String> = ["网游竞技", "单机热游", "手游休闲"]
+        XCTAssertFalse(topNames.isDisjoint(with: gameNames), "斗鱼前 3 个分类应包含游戏分类，实际为 \(Array(topNames))")
         let firstCategory = try XCTUnwrap(categories.first)
         var areas = firstCategory.children
         if areas.isEmpty {

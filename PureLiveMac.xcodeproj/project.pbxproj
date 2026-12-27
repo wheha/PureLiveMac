@@ -44,6 +44,8 @@
 		0000000000000000000000E6 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000008B /* SettingsSheet.swift */; };
 		000000000000000000000137 /* FLVDemuxerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000136 /* FLVDemuxerTests.swift */; };
 		000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000138 /* LiveSyncControllerTests.swift */; };
+		00000000000000000000013B /* NativeChipStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013A /* NativeChipStrip.swift */; };
+		00000000000000000000013D /* CategoryChipBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013C /* CategoryChipBarTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -98,6 +100,8 @@
 		00000000000000000000008B /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
 		000000000000000000000136 /* FLVDemuxerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLVDemuxerTests.swift; sourceTree = "<group>"; };
 		000000000000000000000138 /* LiveSyncControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSyncControllerTests.swift; sourceTree = "<group>"; };
+		00000000000000000000013A /* NativeChipStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChipStrip.swift; sourceTree = "<group>"; };
+		00000000000000000000013C /* CategoryChipBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryChipBarTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -181,6 +185,7 @@
 				00000000000000000000007A /* AccountSheet.swift */,
 				00000000000000000000008A /* AppleTheme.swift */,
 				00000000000000000000008B /* SettingsSheet.swift */,
+				00000000000000000000013A /* NativeChipStrip.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -205,6 +210,7 @@
 				000000000000000000000134 /* LoginQualityTests.swift */,
 				000000000000000000000136 /* FLVDemuxerTests.swift */,
 				000000000000000000000138 /* LiveSyncControllerTests.swift */,
+				00000000000000000000013C /* CategoryChipBarTests.swift */,
 			);
 			path = PureLiveMacTests;
 			sourceTree = "<group>";
@@ -310,10 +316,11 @@
 				0000000000000000000000E4 /* PiPManager.swift in Sources */,
 				0000000000000000000000E5 /* AppleTheme.swift in Sources */,
 				0000000000000000000000E6 /* SettingsSheet.swift in Sources */,
+				00000000000000000000013B /* NativeChipStrip.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */, 000000000000000000000137 /* FLVDemuxerTests.swift in Sources */, 000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */, 000000000000000000000137 /* FLVDemuxerTests.swift in Sources */, 000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */, 00000000000000000000013D /* CategoryChipBarTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */

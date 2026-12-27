@@ -36,7 +36,6 @@ final class DouyuSite: LiveSite {
             }
             return LiveCategory(id: parentId, name: parentName, platform: .douyu, children: areas)
         }
-        categories.sort { (Int($0.id) ?? Int.max) < (Int($1.id) ?? Int.max) }
         return categories
     }
 

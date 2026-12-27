@@ -4,6 +4,8 @@ import SwiftUI
 struct PlayerPage: View {
     let room: LiveRoom
     var isActive: Bool = true
+    var isFullScreen: Bool = false
+    var onToggleFullScreen: (() -> Void)? = nil
     var onBack: () -> Void
     var onDetail: ((LiveRoom) -> Void)? = nil
     var onPiPChanged: ((Bool) -> Void)? = nil
@@ -256,7 +258,7 @@ struct PlayerPage: View {
             .help("诊断信息 (I)")
         }
         .padding(.horizontal, 20)
-        .padding(.top, 14)
+        .padding(.top, isFullScreen ? 22 : 14)
         .padding(.bottom, 26)
         .background(
             LinearGradient(
@@ -452,14 +454,14 @@ struct PlayerPage: View {
                 toggleFullScreen()
                 revealControls()
             } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("全屏 (F)")
+            .help(isFullScreen ? "退出全屏 (F / Esc)" : "全屏 (F)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -516,11 +518,18 @@ struct PlayerPage: View {
             guard !Task.isCancelled, !isHoveringControls else { return }
             if ScreenshotDemo.enabled { return }
             showControls = false
+            if isFullScreen && isActive && !isHoveringControls {
+                NSCursor.setHiddenUntilMouseMoves(true)
+            }
         }
     }
 
     private func toggleFullScreen() {
-        NSApp.keyWindow?.toggleFullScreen(nil)
+        if let onToggleFullScreen {
+            onToggleFullScreen()
+        } else {
+            NSApp.keyWindow?.toggleFullScreen(nil)
+        }
     }
 
     private func handleShortcut(_ action: PlayerShortcutAction) {
@@ -544,7 +553,9 @@ struct PlayerPage: View {
             session.setVolume(session.volume + delta)
             revealControls()
         case .escape:
-            if let window = NSApp.keyWindow, window.styleMask.contains(.fullScreen) {
+            if isFullScreen {
+                toggleFullScreen()
+            } else if let window = NSApp.keyWindow, window.styleMask.contains(.fullScreen) {
                 window.toggleFullScreen(nil)
             } else {
                 leave()

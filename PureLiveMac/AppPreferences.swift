@@ -48,7 +48,7 @@ final class AppPreferences: ObservableObject {
            let value = LatencyProfile(rawValue: raw) {
             self.latencyProfile = value
         } else {
-            self.latencyProfile = .ultraLow
+            self.latencyProfile = .balanced
         }
 
         if let raw = defaults.string(forKey: Keys.appearanceMode),

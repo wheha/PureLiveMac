@@ -52,8 +52,8 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     // MARK: - Demux-queue-confined state
 
-    private let maxVideoRendererLeadMs: Int64 = 850
-    private let maxAudioRendererLeadMs: Int64 = 950
+    private let maxVideoRendererLeadMs: Int64 = 1_100
+    private let maxAudioRendererLeadMs: Int64 = 1_200
     private let emergencyVideoQueueCap = 1_200
 
     private var urlSession: URLSession?
@@ -693,6 +693,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             }
         }
 
+        audioQueue.dropWhile { $0.ptsMs < firstVideo.ptsMs - 40 }
         waitingForKeyframe = false
         let startTime = CMTime(value: firstVideo.ptsMs, timescale: 1_000)
         // Seed initial bounded lead right into the renderers so frame 1 and B-frames decode cleanly.
@@ -717,7 +718,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     private func enqueueBoundedInitialLead(anchorPTSMs: Int64) {
         let videoLimitMs = anchorPTSMs + maxVideoRendererLeadMs
-        while let next = videoQueue.peek(), next.ptsMs <= videoLimitMs {
+        while let next = videoQueue.peek(), next.dtsMs <= videoLimitMs {
             guard videoRenderer.isReadyForMoreMediaData else { break }
             _ = videoQueue.pop()
             enqueueVideoPacket(next)
@@ -751,7 +752,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         let videoLimitMs = currentMs + maxVideoRendererLeadMs
         let audioLimitMs = currentMs + maxAudioRendererLeadMs
 
-        while let next = videoQueue.peek(), next.ptsMs <= videoLimitMs {
+        while let next = videoQueue.peek(), next.dtsMs <= videoLimitMs {
             if !videoRenderer.isReadyForMoreMediaData {
                 beginWaitingForVideoReady()
                 break
@@ -808,6 +809,13 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             return false
         }
         let kf = videoQueue.element(at: kfIndex)
+        let currentSeconds = CMTimeGetSeconds(synchronizer.currentTime())
+        if currentSeconds.isFinite {
+            let currentMs = Int64(currentSeconds * 1000.0)
+            guard kf.ptsMs - currentMs >= 1_200 else {
+                return false
+            }
+        }
         videoQueue.dropBefore(index: kfIndex)
         audioQueue.dropWhile { $0.ptsMs < kf.ptsMs - 30 }
 
@@ -827,7 +835,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     private func enqueueVideoPacket(_ packet: BufferedMediaPacket) {
         guard let format = packet.videoFormat else { return }
-        if videoRenderer.requiresFlushToResumeDecoding {
+        if videoRenderer.requiresFlushToResumeDecoding || videoRenderer.status == .failed {
             videoRenderer.flush(removingDisplayedImage: false)
             waitingForKeyframe = true
         }
@@ -845,6 +853,10 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     private func enqueueAudioPacket(_ packet: BufferedMediaPacket) {
         guard let format = packet.audioFormat else { return }
+        if audioRenderer.status == .failed {
+            audioRenderer.flush()
+            audioClock.reset()
+        }
         let containerPTS = CMTime(value: packet.ptsMs, timescale: 1_000)
         let pts = audioClock.presentationTime(containerPTS: containerPTS)
         let duration = CMTime(value: CMTimeValue(audioClock.framesPerPacket), timescale: CMTimeScale(audioClock.sampleRate))

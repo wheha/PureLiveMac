@@ -17,30 +17,30 @@ struct LiveSyncController {
             switch profile {
             case .ultraLow:
                 return Config(
-                    targetBuffer: 0.45,
-                    maxAdaptiveTarget: 0.90,
-                    snapThreshold: 1.80,
-                    primingMinMediaSeconds: 0.32,
-                    primingMaxWallSeconds: 0.55,
-                    burstGapSeconds: 0.06
+                    targetBuffer: 0.50,
+                    maxAdaptiveTarget: 1.25,
+                    snapThreshold: 2.60,
+                    primingMinMediaSeconds: 0.38,
+                    primingMaxWallSeconds: 0.65,
+                    burstGapSeconds: 0.07
                 )
             case .balanced:
                 return Config(
-                    targetBuffer: 0.75,
-                    maxAdaptiveTarget: 1.35,
-                    snapThreshold: 2.60,
-                    primingMinMediaSeconds: 0.45,
-                    primingMaxWallSeconds: 0.70,
-                    burstGapSeconds: 0.06
+                    targetBuffer: 0.80,
+                    maxAdaptiveTarget: 1.60,
+                    snapThreshold: 3.40,
+                    primingMinMediaSeconds: 0.52,
+                    primingMaxWallSeconds: 0.80,
+                    burstGapSeconds: 0.07
                 )
             case .smooth:
                 return Config(
-                    targetBuffer: 1.25,
-                    maxAdaptiveTarget: 2.00,
-                    snapThreshold: 3.80,
-                    primingMinMediaSeconds: 0.70,
-                    primingMaxWallSeconds: 0.95,
-                    burstGapSeconds: 0.07
+                    targetBuffer: 1.30,
+                    maxAdaptiveTarget: 2.40,
+                    snapThreshold: 4.50,
+                    primingMinMediaSeconds: 0.80,
+                    primingMaxWallSeconds: 1.05,
+                    burstGapSeconds: 0.08
                 )
             }
         }
@@ -96,7 +96,7 @@ struct LiveSyncController {
         let snapLimit = config.snapThreshold + adaptiveOffset
 
         if isRebuffering {
-            let resumeLevel = min(effectiveTarget, max(0.35, config.targetBuffer))
+            let resumeLevel = max(effectiveTarget, config.targetBuffer)
             if clampedBuffer >= resumeLevel {
                 isRebuffering = false
                 lowBufferSince = nil
@@ -107,15 +107,15 @@ struct LiveSyncController {
         }
 
         // Sustained underrun check.
-        if clampedBuffer < 0.06 {
+        if clampedBuffer < 0.025 {
             if let since = lowBufferSince {
-                if now - since > 0.15 {
+                if now - since >= 0.35 {
                     isRebuffering = true
                     isSnapping = false
                     lowBufferSince = nil
                     lastUnderrunAt = now
                     lastAdaptationAt = now
-                    effectiveTarget = min(effectiveTarget + 0.15, config.maxAdaptiveTarget)
+                    effectiveTarget = min(effectiveTarget + 0.20, config.maxAdaptiveTarget)
                     return .rebufferingPause
                 }
             } else {
@@ -137,8 +137,8 @@ struct LiveSyncController {
             }
         }
 
-        // Avoid rapid repeated snaps within 4 seconds.
-        let snapCooldownOK = lastSnapAt.map { now - $0 >= 4.0 } ?? true
+        // Avoid rapid repeated snaps within 10 seconds.
+        let snapCooldownOK = lastSnapAt.map { now - $0 >= 10.0 } ?? true
         if !isSnapping && snapCooldownOK && clampedBuffer > snapLimit {
             isSnapping = true
             return .beginLiveSnap
@@ -255,7 +255,7 @@ struct LivePrimingBuffer<Packet> {
 
         if let lastVideoArrivedAt,
            now - lastVideoArrivedAt >= config.burstGapSeconds,
-           span >= min(0.28, config.primingMinMediaSeconds) {
+           span >= min(0.35, config.primingMinMediaSeconds) {
             return true
         }
         if span >= config.primingMinMediaSeconds && elapsed >= 0.22 {

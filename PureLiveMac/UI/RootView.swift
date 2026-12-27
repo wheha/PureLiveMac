@@ -27,12 +27,21 @@ enum CategoryChip: Hashable, Identifiable {
     }
 }
 
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var preferences: AppPreferences
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var windowBox = WeakWindowBox()
+    @State private var isWindowFullScreen = false
+    @State private var isVideoFullScreen = false
+    @State private var enteredOSFullScreenForVideo = false
+    @State private var savedColumnVisibility: NavigationSplitViewVisibility = .all
     @State private var activeSection: SidebarDestination = .platform(.bilibili)
     @State private var platform: LivePlatform = .bilibili
     @State private var chip: CategoryChip = .recommend
@@ -101,12 +110,20 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 192, ideal: 212, max: 256)
         } detail: {
             detailStage
-                .background(AppleTheme.canvas)
+                .background(isVideoFullScreen ? Color.black : AppleTheme.canvas)
                 .toolbar {
                     toolbarContent
                 }
         }
-        .background(WindowChromeInstaller(appearanceMode: preferences.appearanceMode))
+        .background(
+            WindowChromeInstaller(
+                appearanceMode: preferences.appearanceMode,
+                isVideoFullScreen: isVideoFullScreen,
+                onWindowFullScreenChange: handleWindowFullScreenChange,
+                onWindowResolved: { windowBox.window = $0 }
+            )
+            .frame(width: 0, height: 0)
+        )
         .preferredColorScheme(preferredScheme)
         .sheet(isPresented: $showAccounts) {
             AccountSheet()
@@ -257,6 +274,8 @@ struct RootView: View {
                 PlayerPage(
                     room: room,
                     isActive: selectedRoomID == room.id,
+                    isFullScreen: isVideoFullScreen,
+                    onToggleFullScreen: toggleVideoFullScreen,
                     onBack: returnToBrowse,
                     onDetail: { fresh in
                         if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
@@ -277,8 +296,10 @@ struct RootView: View {
                 .opacity(selectedRoomID == room.id ? 1 : 0)
                 .allowsHitTesting(selectedRoomID == room.id)
                 .zIndex(selectedRoomID == room.id ? 10 : -1)
+                .ignoresSafeArea(isVideoFullScreen ? .all : [])
             }
         }
+        .ignoresSafeArea(isVideoFullScreen ? .all : [])
     }
 
     // MARK: - Minimal Context-Aware Toolbar
@@ -394,7 +415,9 @@ struct RootView: View {
                     }
                     Divider()
                 }
+                .padding(.top, 2)
                 .background(AppleTheme.canvas)
+                .zIndex(10)
             }
 
             if loading && rooms.isEmpty {
@@ -453,81 +476,52 @@ struct RootView: View {
                     .padding(.top, 18)
                     .padding(.bottom, 28)
                 }
-                .refreshable {
-                    if searching {
-                        await search()
-                    } else {
-                        await reload(clearFirst: false)
-                    }
-                }
+                .clipped()
+                .zIndex(1)
             }
         }
         .background(AppleTheme.canvas)
     }
 
     private var chipRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(chips) { item in
-                    let isSelected = chip == item
-                    Button {
-                        withAnimation(.snappy(duration: 0.16)) {
-                            chip = item
-                            selectedArea = nil
-                            searching = false
-                        }
-                    } label: {
-                        Text(item.title)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? AppleTheme.accentBlue : AppleTheme.secondaryLabel)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(isSelected ? AppleTheme.accentBlue.opacity(0.12) : Color.clear)
-                            .clipShape(Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, activeSubAreas != nil ? 4 : 8)
+        NativeChipStrip(
+            items: chips.map { ChipStripItem(id: $0.id, title: $0.title) },
+            selectedID: chip.id,
+            style: .primary
+        ) { id in
+            selectChip(id: id)
         }
+        .frame(height: 38)
     }
 
     private func subAreaRow(_ areas: [LiveArea]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                subAreaChip(title: "全部", selected: selectedArea == nil) {
-                    selectedArea = nil
-                }
-                ForEach(areas.prefix(24)) { area in
-                    subAreaChip(title: area.areaName, selected: selectedArea?.id == area.id) {
-                        selectedArea = area
-                    }
-                }
-            }
-            .padding(.horizontal, 22)
-            .padding(.bottom, 9)
+        let displayed = Array(areas.prefix(30))
+        let items = [ChipStripItem(id: "__all__", title: "全部")] + displayed.map {
+            ChipStripItem(id: $0.id, title: $0.areaName)
         }
+        return NativeChipStrip(
+            items: items,
+            selectedID: selectedArea?.id ?? "__all__",
+            style: .secondary
+        ) { id in
+            selectSubArea(id: id, in: displayed)
+        }
+        .frame(height: 30)
     }
 
-    private func subAreaChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            withAnimation(.snappy(duration: 0.14)) {
-                action()
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: 11.5, weight: selected ? .medium : .regular))
-                .foregroundStyle(selected ? AppleTheme.label : AppleTheme.secondaryLabel)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(selected ? Color.primary.opacity(0.08) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    private func selectChip(id: String) {
+        guard let matched = chips.first(where: { $0.id == id }) else { return }
+        chip = matched
+        selectedArea = nil
+        searching = false
+    }
+
+    private func selectSubArea(id: String, in areas: [LiveArea]) {
+        if id == "__all__" {
+            selectedArea = nil
+        } else {
+            selectedArea = areas.first(where: { $0.id == id })
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Helpers
@@ -603,6 +597,7 @@ struct RootView: View {
     // MARK: - Navigation Actions
 
     private func selectPlatform(_ item: LivePlatform) {
+        if isVideoFullScreen { exitVideoFullScreen() }
         platform = item
         activeSection = .platform(item)
         chip = .recommend
@@ -616,6 +611,7 @@ struct RootView: View {
     }
 
     private func selectCollection(_ target: SidebarDestination) {
+        if isVideoFullScreen { exitVideoFullScreen() }
         activeSection = target
         searching = false
         searchText = ""
@@ -635,11 +631,81 @@ struct RootView: View {
         if pipRoomID == room.id { pipRoomID = nil }
         if selectedRoomID == room.id {
             selectedRoomID = openedRooms.last?.id
+            if selectedRoomID == nil && isVideoFullScreen {
+                exitVideoFullScreen()
+            }
         }
     }
 
     private func returnToBrowse() {
+        if isVideoFullScreen { exitVideoFullScreen() }
         selectedRoomID = nil
+    }
+
+    // MARK: - Video-Only Fullscreen Lifecycle
+
+    private func toggleVideoFullScreen() {
+        if isVideoFullScreen {
+            exitVideoFullScreen()
+        } else {
+            enterVideoFullScreen()
+        }
+    }
+
+    private func enterVideoFullScreen() {
+        guard watching else { return }
+        if !isVideoFullScreen {
+            savedColumnVisibility = columnVisibility
+        }
+        isVideoFullScreen = true
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            columnVisibility = .detailOnly
+        }
+        let window = windowBox.window ?? NSApp.keyWindow
+        WindowChromeInstaller.apply(to: window, appearanceMode: preferences.appearanceMode, isVideoFullScreen: true)
+        if let window, !window.styleMask.contains(.fullScreen) {
+            enteredOSFullScreenForVideo = true
+            window.toggleFullScreen(nil)
+        } else {
+            enteredOSFullScreenForVideo = false
+        }
+    }
+
+    private func exitVideoFullScreen() {
+        guard isVideoFullScreen else { return }
+        let window = windowBox.window ?? NSApp.keyWindow
+        if enteredOSFullScreenForVideo, let window, window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+        } else {
+            restoreChromeAfterVideoFullScreen()
+        }
+    }
+
+    private func restoreChromeAfterVideoFullScreen() {
+        isVideoFullScreen = false
+        enteredOSFullScreenForVideo = false
+        columnVisibility = savedColumnVisibility
+        let window = windowBox.window ?? NSApp.keyWindow
+        WindowChromeInstaller.apply(to: window, appearanceMode: preferences.appearanceMode, isVideoFullScreen: false)
+    }
+
+    private func handleWindowFullScreenChange(_ entering: Bool) {
+        isWindowFullScreen = entering
+        if entering && watching && !isVideoFullScreen {
+            savedColumnVisibility = columnVisibility
+            enteredOSFullScreenForVideo = true
+            isVideoFullScreen = true
+            columnVisibility = .detailOnly
+            WindowChromeInstaller.apply(
+                to: windowBox.window ?? NSApp.keyWindow,
+                appearanceMode: preferences.appearanceMode,
+                isVideoFullScreen: true
+            )
+        } else if !entering && isVideoFullScreen {
+            restoreChromeAfterVideoFullScreen()
+        }
     }
 
     // MARK: - Data Loading
