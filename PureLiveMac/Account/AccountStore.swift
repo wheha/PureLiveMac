@@ -86,9 +86,11 @@ final class FileAccountStorage: AccountPersisting {
             }
 
             try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+            var resolvedURL = targetURL.resolvingSymlinksInPath()
+            resolvedURL.removeAllCachedResourceValues()
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
-            try? targetURL.setResourceValues(values)
+            try? resolvedURL.setResourceValues(values)
         } catch {
             if let contents = try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                 for url in contents where url.lastPathComponent.hasPrefix(".accounts.") && url.pathExtension == "tmp" {
