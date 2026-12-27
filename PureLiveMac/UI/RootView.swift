@@ -56,7 +56,6 @@ struct RootView: View {
     @State private var openedRooms: [LiveRoom] = []
     @State private var selectedRoomID: String?
     @State private var pipRoomID: String?
-    @State private var hoveringTabID: String?
 
     @State private var showAccounts = false
     @State private var showSettings = false
@@ -218,50 +217,18 @@ struct RootView: View {
             if !openedRooms.isEmpty {
                 Section("正在打开") {
                     ForEach(openedRooms) { room in
-                        openRoomSidebarRow(room)
-                            .tag(SidebarDestination.room(room.id))
+                        OpenRoomSidebarRow(
+                            room: room,
+                            isCurrent: selectedRoomID == room.id,
+                            isPiP: pipRoomID == room.id,
+                            onClose: { closeTab(room) }
+                        )
+                        .tag(SidebarDestination.room(room.id))
                     }
                 }
             }
         }
         .listStyle(.sidebar)
-    }
-
-    private func openRoomSidebarRow(_ room: LiveRoom) -> some View {
-        let isCurrent = selectedRoomID == room.id
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(isCurrent ? AppleTheme.liveRed : (pipRoomID == room.id ? AppleTheme.accentBlue : Color.secondary.opacity(0.35)))
-                .frame(width: 6, height: 6)
-
-            Text(room.nick.isEmpty ? room.title : room.nick)
-                .font(.system(size: 12.5, weight: isCurrent ? .medium : .regular))
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            if hoveringTabID == room.id || isCurrent {
-                Button {
-                    closeTab(room)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("关闭")
-            }
-        }
-        .padding(.vertical, 1)
-        .onHover { hovering in
-            if hovering {
-                hoveringTabID = room.id
-            } else if hoveringTabID == room.id {
-                hoveringTabID = nil
-            }
-        }
     }
 
     // MARK: - Detail Stage (Only mount active or PiP PlayerPage so clicks are NEVER blocked)
@@ -271,6 +238,7 @@ struct RootView: View {
             browseContent
                 .opacity(watching ? 0 : 1)
                 .allowsHitTesting(!watching)
+                .accessibilityHidden(watching)
 
             ForEach(mountedRooms) { room in
                 PlayerPage(
@@ -482,7 +450,8 @@ struct RootView: View {
                                 favorite: library.isFavorite(room),
                                 showPlatformBadge: showsPlatformBadgeOnCards,
                                 showLiveStatusBadge: showsLiveStatusBadgeOnCards,
-                                isCheckingLiveStatus: refreshingLibrary
+                                isCheckingLiveStatus: refreshingLibrary,
+                                isInteractive: !watching
                             ) {
                                 open(room)
                             } onFavorite: {
@@ -508,7 +477,8 @@ struct RootView: View {
         NativeChipStrip(
             items: chips.map { ChipStripItem(id: $0.id, title: $0.title) },
             selectedID: chip.id,
-            style: .primary
+            style: .primary,
+            isActive: !watching
         ) { id in
             selectChip(id: id)
         }
@@ -523,7 +493,8 @@ struct RootView: View {
         return NativeChipStrip(
             items: items,
             selectedID: selectedArea?.id ?? "__all__",
-            style: .secondary
+            style: .secondary,
+            isActive: !watching
         ) { id in
             selectSubArea(id: id, in: displayed)
         }
@@ -979,5 +950,46 @@ struct RootView: View {
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
         NSApp.terminate(nil)
+    }
+}
+
+private struct OpenRoomSidebarRow: View {
+    let room: LiveRoom
+    let isCurrent: Bool
+    let isPiP: Bool
+    let onClose: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(isCurrent ? AppleTheme.liveRed : (isPiP ? AppleTheme.accentBlue : Color.secondary.opacity(0.35)))
+                .frame(width: 6, height: 6)
+
+            Text(room.nick.isEmpty ? room.title : room.nick)
+                .font(.system(size: 12.5, weight: isCurrent ? .medium : .regular))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if hovering || isCurrent {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭")
+            }
+        }
+        .padding(.vertical, 1)
+        .onHover { entered in
+            if hovering != entered {
+                hovering = entered
+            }
+        }
     }
 }

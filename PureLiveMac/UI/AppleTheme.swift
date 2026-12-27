@@ -22,6 +22,8 @@ enum AppleTheme {
 
     static let liveRed = Color(red: 1.00, green: 0.23, blue: 0.19)
     static let accentBlue = Color(nsColor: .controlAccentColor)
+    static let playerHUDFill = Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.84)
+    static let playerHUDBorder = Color.white.opacity(0.16)
     static let cardCornerRadius: CGFloat = 10
     static let controlCornerRadius: CGFloat = 12
     static let badgeCornerRadius: CGFloat = 5
@@ -43,9 +45,9 @@ struct VisualEffectView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
+        if nsView.material != material { nsView.material = material }
+        if nsView.blendingMode != blendingMode { nsView.blendingMode = blendingMode }
+        if nsView.state != state { nsView.state = state }
     }
 }
 

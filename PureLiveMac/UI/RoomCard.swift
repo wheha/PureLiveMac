@@ -6,10 +6,9 @@ struct RoomCard: View {
     var showPlatformBadge: Bool = false
     var showLiveStatusBadge: Bool = false
     var isCheckingLiveStatus: Bool = false
+    var isInteractive: Bool = true
     let onOpen: () -> Void
     let onFavorite: () -> Void
-
-    @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -22,10 +21,6 @@ struct RoomCard: View {
                             liveStatusBadge
                         }
                         Spacer(minLength: 8)
-                        if hovering || favorite {
-                            favoriteButton
-                                .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                        }
                     }
                     Spacer(minLength: 0)
                     HStack {
@@ -54,14 +49,11 @@ struct RoomCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: AppleTheme.cardCornerRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: AppleTheme.cardCornerRadius, style: .continuous)
-                    .strokeBorder(AppleTheme.hairline, lineWidth: 0.5)
-            )
-            .shadow(
-                color: Color.black.opacity(hovering ? 0.13 : 0.04),
-                radius: hovering ? 10 : 3,
-                x: 0,
-                y: hovering ? 4 : 1.5
+                RoomCardCoverHoverOverlay(
+                    favorite: favorite,
+                    isInteractive: isInteractive,
+                    onFavorite: onFavorite
+                )
             )
             .contentShape(RoundedRectangle(cornerRadius: AppleTheme.cardCornerRadius, style: .continuous))
             .onTapGesture(perform: onOpen)
@@ -98,9 +90,6 @@ struct RoomCard: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
         }
-        .scaleEffect(hovering ? 1.01 : 1.0)
-        .animation(.snappy(duration: 0.18), value: hovering)
-        .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -178,20 +167,55 @@ struct RoomCard: View {
         .overlay(Circle().strokeBorder(AppleTheme.hairline, lineWidth: 0.5))
     }
 
-    private var favoriteButton: some View {
-        Button(action: onFavorite) {
-            Image(systemName: favorite ? "heart.fill" : "heart")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(favorite ? AppleTheme.liveRed : .white)
-                .frame(width: 24, height: 24)
-                .background(Color.black.opacity(0.54))
-                .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(favorite ? "取消关注" : "关注")
-    }
-
     private var watchingLabel: String {
         WatchingFormat.text(room.watching)
+    }
+}
+
+private struct RoomCardCoverHoverOverlay: View {
+    let favorite: Bool
+    let isInteractive: Bool
+    let onFavorite: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            RoundedRectangle(cornerRadius: AppleTheme.cardCornerRadius, style: .continuous)
+                .strokeBorder(
+                    hovering ? Color.primary.opacity(0.22) : AppleTheme.hairline,
+                    lineWidth: hovering ? 1.0 : 0.5
+                )
+                .allowsHitTesting(false)
+
+            Button(action: onFavorite) {
+                Image(systemName: favorite ? "heart.fill" : "heart")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(favorite ? AppleTheme.liveRed : .white)
+                    .frame(width: 24, height: 24)
+                    .background(Color.black.opacity(0.54))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(favorite ? "取消关注" : "关注")
+            .padding(8)
+            .opacity(hovering || favorite ? 1 : 0)
+            .allowsHitTesting(hovering || favorite)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: AppleTheme.cardCornerRadius, style: .continuous))
+        .onHover { entered in
+            guard isInteractive else {
+                if hovering { hovering = false }
+                return
+            }
+            if hovering != entered {
+                hovering = entered
+            }
+        }
+        .onChange(of: isInteractive) { _, active in
+            if !active && hovering {
+                hovering = false
+            }
+        }
     }
 }

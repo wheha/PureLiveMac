@@ -71,18 +71,19 @@ struct NativeChipStrip: NSViewRepresentable {
     var items: [ChipStripItem]
     var selectedID: String
     var style: ChipStripStyle
+    var isActive: Bool = true
     var onSelect: (String) -> Void
 
     func makeNSView(context: Context) -> NativeChipStripView {
         let view = NativeChipStripView(style: style)
         view.onSelect = onSelect
-        view.update(items: items, selectedID: selectedID, style: style)
+        view.update(items: items, selectedID: selectedID, style: style, isActive: isActive)
         return view
     }
 
     func updateNSView(_ nsView: NativeChipStripView, context: Context) {
         nsView.onSelect = onSelect
-        nsView.update(items: items, selectedID: selectedID, style: style)
+        nsView.update(items: items, selectedID: selectedID, style: style, isActive: isActive)
     }
 }
 
@@ -98,6 +99,7 @@ final class NativeChipStripView: NSView {
     private var buttons: [ChipPillButton] = []
     private var scrollOffset: CGFloat = 0
     private var totalContentWidth: CGFloat = 0
+    private var isTrackingActive = true
 
     private let contentView = FlippedContainerView()
     private let leftOverflowContainer = FlippedContainerView()
@@ -157,13 +159,22 @@ final class NativeChipStripView: NSView {
         }
     }
 
-    func update(items newItems: [ChipStripItem], selectedID newSelectedID: String, style newStyle: ChipStripStyle) {
+    func update(items newItems: [ChipStripItem], selectedID newSelectedID: String, style newStyle: ChipStripStyle, isActive newIsActive: Bool = true) {
         let styleChanged = (style != newStyle)
         let itemsChanged = (items != newItems)
         let selectionChanged = (selectedID != newSelectedID)
+        let activeChanged = (isTrackingActive != newIsActive)
 
         style = newStyle
         selectedID = newSelectedID
+
+        if activeChanged {
+            isTrackingActive = newIsActive
+            isHidden = !newIsActive
+            for button in buttons {
+                button.isTrackingActive = newIsActive
+            }
+        }
 
         if styleChanged {
             invalidateIntrinsicContentSize()
@@ -266,6 +277,7 @@ final class NativeChipStripView: NSView {
             button.tag = index
             button.title = item.title
             button.isChipSelected = (item.id == selectedID)
+            button.isTrackingActive = isTrackingActive
             button.target = self
             button.action = #selector(handleChipClick(_:))
             contentView.addSubview(button)
@@ -387,6 +399,18 @@ private final class ChipPillButton: NSButton {
         }
     }
 
+    var isTrackingActive = true {
+        didSet {
+            if oldValue != isTrackingActive {
+                if !isTrackingActive && isHovered {
+                    isHovered = false
+                    refreshVisualStyle()
+                }
+                updateTrackingAreas()
+            }
+        }
+    }
+
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
@@ -418,6 +442,10 @@ private final class ChipPillButton: NSButton {
         if let trackingArea {
             removeTrackingArea(trackingArea)
         }
+        guard isTrackingActive else {
+            trackingArea = nil
+            return
+        }
         let area = NSTrackingArea(
             rect: .zero,
             options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
@@ -429,11 +457,13 @@ private final class ChipPillButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard isTrackingActive, !isHiddenOrHasHiddenAncestor, !isHovered else { return }
         isHovered = true
         refreshVisualStyle()
     }
 
     override func mouseExited(with event: NSEvent) {
+        guard isHovered else { return }
         isHovered = false
         refreshVisualStyle()
     }

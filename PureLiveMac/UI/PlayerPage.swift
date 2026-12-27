@@ -1,6 +1,87 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class ControlsAutoHideController {
+    private let delay: TimeInterval
+    private let clock: () -> TimeInterval
+    private var deadline: TimeInterval = 0
+    private var isHoveringControls = false
+    private var scheduledWorkItem: DispatchWorkItem?
+    private var generation: UInt64 = 0
+    private var onHide: (() -> Void)?
+
+    private(set) var scheduleCount = 0
+
+    init(
+        delay: TimeInterval = 3.2,
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.delay = delay
+        self.clock = clock
+    }
+
+    var hoveringControls: Bool { isHoveringControls }
+
+    func setHoveringControls(_ hovering: Bool, onHide: @escaping () -> Void) {
+        guard isHoveringControls != hovering else { return }
+        isHoveringControls = hovering
+        if hovering {
+            cancelTimer()
+        } else {
+            bump(onHide: onHide)
+        }
+    }
+
+    func bump(onHide: @escaping () -> Void) {
+        self.onHide = onHide
+        guard !isHoveringControls else {
+            cancelTimer()
+            return
+        }
+        deadline = clock() + delay
+        guard scheduledWorkItem == nil else { return }
+        armTimer(after: delay)
+    }
+
+    func cancel() {
+        cancelTimer()
+        isHoveringControls = false
+        onHide = nil
+    }
+
+    private func cancelTimer() {
+        generation &+= 1
+        scheduledWorkItem?.cancel()
+        scheduledWorkItem = nil
+    }
+
+    private func armTimer(after interval: TimeInterval) {
+        cancelTimer()
+        scheduleCount += 1
+        let token = generation
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.handleTimerFired(token: token)
+            }
+        }
+        scheduledWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, interval), execute: item)
+    }
+
+    internal func handleTimerFired(token: UInt64? = nil) {
+        if let token, token != generation { return }
+        scheduledWorkItem = nil
+        guard !isHoveringControls else { return }
+        let remaining = deadline - clock()
+        if remaining > 0.05 {
+            armTimer(after: remaining)
+            return
+        }
+        onHide?()
+    }
+}
+
 struct PlayerPage: View {
     let room: LiveRoom
     var isActive: Bool = true
@@ -22,10 +103,9 @@ struct PlayerPage: View {
     @State private var errorText: String?
     @State private var showControls = true
     @State private var showStatsHUD = false
-    @State private var hideTask: Task<Void, Never>?
+    @State private var controlsAutoHide = ControlsAutoHideController()
     @State private var lastResolution: PlayResolution?
     @State private var lastQuality: LiveQuality?
-    @State private var isHoveringControls = false
 
     private var activeRoom: LiveRoom { detail ?? room }
 
@@ -36,6 +116,7 @@ struct PlayerPage: View {
             PlayerSurface(
                 session: session,
                 isInteractive: isActive,
+                controlsVisible: showControls,
                 onPointerActivity: {
                     if isActive { revealControls() }
                 },
@@ -74,13 +155,13 @@ struct PlayerPage: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
-                .background {
-                    VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(AppleTheme.playerHUDFill)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                        .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
                 )
                 .environment(\.colorScheme, .dark)
                 .tint(.white)
@@ -103,13 +184,13 @@ struct PlayerPage: View {
                     }
                 }
                 .padding(22)
-                .background {
-                    VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AppleTheme.playerHUDFill)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                        .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
                 )
                 .environment(\.colorScheme, .dark)
             }
@@ -181,7 +262,7 @@ struct PlayerPage: View {
                     revealControls()
                 }
             } else {
-                hideTask?.cancel()
+                controlsAutoHide.cancel()
                 session.setStatsEnabled(false)
                 if !session.pipManager.isPiPActive {
                     sleepPlayback()
@@ -193,7 +274,7 @@ struct PlayerPage: View {
             Task { await start() }
         }
         .onDisappear {
-            hideTask?.cancel()
+            controlsAutoHide.cancel()
             session.setStatsEnabled(false)
             if !session.pipManager.isPiPActive {
                 session.pipManager.reset()
@@ -469,24 +550,27 @@ struct PlayerPage: View {
         .foregroundStyle(.white)
         .tint(.white)
         .environment(\.colorScheme, .dark)
-        .background {
-            VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                .environment(\.colorScheme, .dark)
-                .overlay(Color.black.opacity(0.36))
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        }
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(AppleTheme.playerHUDFill)
+                .shadow(color: .black.opacity(0.32), radius: 8, x: 0, y: 4)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
         )
-        .shadow(color: .black.opacity(0.45), radius: 20, x: 0, y: 10)
         .onHover { hovering in
-            isHoveringControls = hovering
-            if hovering {
-                hideTask?.cancel()
+            if hovering && !showControls {
                 showControls = true
-            } else {
-                revealControls()
+            }
+            controlsAutoHide.setHoveringControls(hovering) {
+                if ScreenshotDemo.enabled { return }
+                if showControls {
+                    showControls = false
+                }
+                if isFullScreen && isActive && !controlsAutoHide.hoveringControls {
+                    NSCursor.setHiddenUntilMouseMoves(true)
+                }
             }
         }
     }
@@ -511,14 +595,12 @@ struct PlayerPage: View {
         if !showControls {
             showControls = true
         }
-        hideTask?.cancel()
-        guard !isHoveringControls else { return }
-        hideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
-            guard !Task.isCancelled, !isHoveringControls else { return }
+        controlsAutoHide.bump {
             if ScreenshotDemo.enabled { return }
-            showControls = false
-            if isFullScreen && isActive && !isHoveringControls {
+            if showControls {
+                showControls = false
+            }
+            if isFullScreen && isActive && !controlsAutoHide.hoveringControls {
                 NSCursor.setHiddenUntilMouseMoves(true)
             }
         }
@@ -570,7 +652,7 @@ struct PlayerPage: View {
     }
 
     private func sleepPlayback() {
-        hideTask?.cancel()
+        controlsAutoHide.cancel()
         session.setStatsEnabled(false)
         loading = false
         lastResolution = nil
@@ -683,15 +765,13 @@ private struct PlaybackStatsHUD: View {
         .frame(width: 220, alignment: .leading)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .background {
-            VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                .environment(\.colorScheme, .dark)
-                .overlay(Color.black.opacity(0.42))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(AppleTheme.playerHUDFill)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
         )
     }
 
@@ -741,7 +821,11 @@ private struct PlayerKeyMonitor: NSViewRepresentable {
 
     final class MonitorView: NSView {
         var isActive = false {
-            didSet { syncMonitor() }
+            didSet {
+                if oldValue != isActive {
+                    syncMonitor()
+                }
+            }
         }
         var onAction: ((PlayerShortcutAction) -> Void)?
         nonisolated(unsafe) private var monitor: Any?

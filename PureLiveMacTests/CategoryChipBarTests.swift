@@ -95,4 +95,41 @@ final class CategoryChipBarTests: XCTestCase {
         XCTAssertEqual(window.titlebarSeparatorStyle, .line)
         XCTAssertEqual(window.backgroundColor, .windowBackgroundColor)
     }
+
+    func testNativeChipStripDropsTrackingAreasWhenInactive() {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        window.contentView = host
+
+        let strip = NativeChipStripView(style: .primary)
+        strip.frame = NSRect(x: 0, y: 562, width: 960, height: 38)
+        host.addSubview(strip)
+
+        let items = [
+            ChipStripItem(id: "recommend", title: "推荐"),
+            ChipStripItem(id: "1", title: "网游竞技"),
+            ChipStripItem(id: "15", title: "单机热游"),
+        ]
+        strip.update(items: items, selectedID: "recommend", style: .primary, isActive: true)
+        host.layoutSubtreeIfNeeded()
+        for button in strip.chipButtonsForTesting {
+            button.updateTrackingAreas()
+        }
+        XCTAssertFalse(strip.isHidden)
+        XCTAssertTrue(strip.chipButtonsForTesting.allSatisfy { !$0.trackingAreas.isEmpty })
+
+        strip.update(items: items, selectedID: "recommend", style: .primary, isActive: false)
+        XCTAssertTrue(strip.isHidden)
+        XCTAssertTrue(strip.chipButtonsForTesting.allSatisfy { $0.trackingAreas.isEmpty })
+
+        strip.update(items: items, selectedID: "recommend", style: .primary, isActive: true)
+        XCTAssertFalse(strip.isHidden)
+        XCTAssertTrue(strip.chipButtonsForTesting.allSatisfy { !$0.trackingAreas.isEmpty })
+    }
 }

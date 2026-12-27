@@ -3,9 +3,48 @@ import AVFoundation
 import QuartzCore
 import SwiftUI
 
+struct PlayerPointerActivityFilter {
+    var minMoveDistance: CGFloat = 2.0
+    var activeThrottleInterval: TimeInterval = 0.40
+
+    private var lastLocation: CGPoint?
+    private var lastEmitTime: TimeInterval?
+
+    mutating func shouldEmitMove(at location: CGPoint, controlsVisible: Bool, now: TimeInterval) -> Bool {
+        if let lastLocation {
+            let dx = location.x - lastLocation.x
+            let dy = location.y - lastLocation.y
+            if hypot(dx, dy) < minMoveDistance {
+                return false
+            }
+        }
+        if !controlsVisible {
+            lastLocation = location
+            lastEmitTime = now
+            return true
+        }
+        if let lastEmitTime, now - lastEmitTime < activeThrottleInterval {
+            return false
+        }
+        lastLocation = location
+        lastEmitTime = now
+        return true
+    }
+
+    mutating func recordImmediateEmit(now: TimeInterval) {
+        lastEmitTime = now
+    }
+
+    mutating func reset() {
+        lastLocation = nil
+        lastEmitTime = nil
+    }
+}
+
 struct PlayerSurface: NSViewRepresentable {
     @ObservedObject var session: PlaybackSession
     var isInteractive: Bool = true
+    var controlsVisible: Bool = true
     var onPointerActivity: (() -> Void)? = nil
     var onDoubleClick: (() -> Void)? = nil
 
@@ -13,19 +52,31 @@ struct PlayerSurface: NSViewRepresentable {
         let view = PlayerNSView()
         view.isInteractive = isInteractive
         view.isHidden = !isInteractive
+        view.controlsVisible = controlsVisible
         view.onPointerActivity = onPointerActivity
         view.onDoubleClick = onDoubleClick
-        view.attach(session)
+        view.syncSession(session)
         return view
     }
 
     func updateNSView(_ nsView: PlayerNSView, context: Context) {
-        nsView.isInteractive = isInteractive
-        nsView.isHidden = !isInteractive
+        let shouldHide = !isInteractive
+        var trackingChanged = false
+        if nsView.isInteractive != isInteractive {
+            nsView.isInteractive = isInteractive
+            trackingChanged = true
+        }
+        if nsView.isHidden != shouldHide {
+            nsView.isHidden = shouldHide
+            trackingChanged = true
+        }
+        if trackingChanged {
+            nsView.updateTrackingAreas()
+        }
+        nsView.controlsVisible = controlsVisible
         nsView.onPointerActivity = onPointerActivity
         nsView.onDoubleClick = onDoubleClick
-        nsView.attach(session)
-        nsView.refresh()
+        nsView.syncSession(session)
     }
 }
 
@@ -33,8 +84,12 @@ final class PlayerNSView: NSView {
     private weak var session: PlaybackSession?
     private let avLayer = AVPlayerLayer()
     private var trackingArea: NSTrackingArea?
+    private var pointerFilter = PlayerPointerActivityFilter()
+    private var lastAttachedUseAV: Bool?
+    private var lastAppliedLayout: (bounds: CGRect, scale: CGFloat, gravity: AVLayerVideoGravity, useAV: Bool)?
 
     var isInteractive = true
+    var controlsVisible = true
     var onPointerActivity: (() -> Void)?
     var onDoubleClick: (() -> Void)?
 
@@ -68,6 +123,7 @@ final class PlayerNSView: NSView {
         }
         guard isInteractive, !isHidden else {
             trackingArea = nil
+            pointerFilter.reset()
             return
         }
         let area = NSTrackingArea(
@@ -81,19 +137,25 @@ final class PlayerNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard isInteractive else { return }
-        super.mouseMoved(with: event)
-        onPointerActivity?()
+        guard isInteractive, !isHidden else { return }
+        if pointerFilter.shouldEmitMove(
+            at: event.locationInWindow,
+            controlsVisible: controlsVisible,
+            now: ProcessInfo.processInfo.systemUptime
+        ) {
+            onPointerActivity?()
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard isInteractive else { return }
-        super.mouseEntered(with: event)
+        guard isInteractive, !isHidden else { return }
+        pointerFilter.recordImmediateEmit(now: ProcessInfo.processInfo.systemUptime)
         onPointerActivity?()
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isInteractive else { return }
+        guard isInteractive, !isHidden else { return }
+        pointerFilter.recordImmediateEmit(now: ProcessInfo.processInfo.systemUptime)
         onPointerActivity?()
         if event.clickCount == 2 {
             onDoubleClick?()
@@ -102,12 +164,28 @@ final class PlayerNSView: NSView {
         }
     }
 
+    func syncSession(_ session: PlaybackSession) {
+        attach(session)
+        refresh()
+    }
+
     func attach(_ session: PlaybackSession) {
+        let useAV = session.usesAVPlayer
+        let expectedLayerReady = useAV
+            ? (avLayer.superlayer != nil && avLayer.player === session.avPlayer)
+            : (session.flvPlayer.displayLayer.superlayer != nil)
+        if self.session === session && lastAttachedUseAV == useAV && expectedLayerReady {
+            return
+        }
+
         self.session = session
-        if !session.usesAVPlayer, session.flvPlayer.displayLayer.superlayer == nil {
+        lastAttachedUseAV = useAV
+        lastAppliedLayout = nil
+
+        if !useAV, session.flvPlayer.displayLayer.superlayer == nil {
             layer?.addSublayer(session.flvPlayer.displayLayer)
         }
-        if session.usesAVPlayer {
+        if useAV {
             if avLayer.superlayer == nil {
                 layer?.addSublayer(avLayer)
             }
@@ -141,6 +219,15 @@ final class PlayerNSView: NSView {
         let useAV = session.usesAVPlayer
         let gravity: AVLayerVideoGravity = session.aspectFill ? .resizeAspectFill : .resizeAspect
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+
+        if let last = lastAppliedLayout,
+           last.bounds == bounds,
+           last.scale == scale,
+           last.gravity == gravity,
+           last.useAV == useAV {
+            return
+        }
+        lastAppliedLayout = (bounds, scale, gravity, useAV)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

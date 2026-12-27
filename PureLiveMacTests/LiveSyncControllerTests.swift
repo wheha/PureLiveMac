@@ -354,4 +354,69 @@ final class LiveSyncControllerTests: XCTestCase {
         XCTAssertEqual(historyView.display[1].title, "B-live")
         XCTAssertEqual(historyView.display[1].watching, "300")
     }
+
+    func testPlayerPointerActivityFilterThrottlesWhileVisibleAndWakesImmediatelyWhenHidden() {
+        var filter = PlayerPointerActivityFilter(minMoveDistance: 2.0, activeThrottleInterval: 0.40)
+
+        // Initial move while controls hidden emits immediately.
+        XCTAssertTrue(filter.shouldEmitMove(at: CGPoint(x: 100, y: 100), controlsVisible: false, now: 1.0))
+
+        // Sub-2pt jitter is ignored even when controls are hidden.
+        XCTAssertFalse(filter.shouldEmitMove(at: CGPoint(x: 101.2, y: 100.5), controlsVisible: false, now: 1.1))
+
+        // 100 moves within 0.35s while controls are visible emit 0 times.
+        var emitted = 0
+        for i in 1...100 {
+            let t = 1.0 + Double(i) * 0.0035
+            let p = CGPoint(x: 100 + CGFloat(i) * 3, y: 100)
+            if filter.shouldEmitMove(at: p, controlsVisible: true, now: t) {
+                emitted += 1
+            }
+        }
+        XCTAssertEqual(emitted, 0)
+
+        // First move after >= 0.40s emits once.
+        XCTAssertTrue(filter.shouldEmitMove(at: CGPoint(x: 500, y: 100), controlsVisible: true, now: 1.45))
+        XCTAssertFalse(filter.shouldEmitMove(at: CGPoint(x: 510, y: 100), controlsVisible: true, now: 1.60))
+
+        // Immediate wake when controls are hidden (even before throttle interval elapses).
+        XCTAssertTrue(filter.shouldEmitMove(at: CGPoint(x: 520, y: 100), controlsVisible: false, now: 1.65))
+    }
+
+    @MainActor
+    func testControlsAutoHideControllerCoalescesHighFrequencyBumpsWithoutRescheduling() {
+        var now = 100.0
+        let controller = ControlsAutoHideController(delay: 3.2, clock: { now })
+        defer { controller.cancel() }
+
+        var hidden = false
+        for i in 0..<1_000 {
+            now = 100.0 + Double(i) * (2.5 / 999.0)
+            controller.bump {
+                hidden = true
+            }
+        }
+
+        XCTAssertEqual(controller.scheduleCount, 1)
+        XCTAssertFalse(hidden)
+
+        // First scheduled fire at t = 103.2 sees remaining ~2.5s and re-arms once.
+        now = 103.2
+        controller.handleTimerFired()
+        XCTAssertFalse(hidden)
+        XCTAssertEqual(controller.scheduleCount, 2)
+
+        // Hovering cancels the pending auto-hide and prevents firing.
+        controller.setHoveringControls(true) { hidden = true }
+        now = 106.0
+        controller.handleTimerFired()
+        XCTAssertFalse(hidden)
+
+        // Leaving hover re-arms cleanly, and firing after deadline hides controls.
+        controller.setHoveringControls(false) { hidden = true }
+        XCTAssertEqual(controller.scheduleCount, 3)
+        now = 109.25
+        controller.handleTimerFired()
+        XCTAssertTrue(hidden)
+    }
 }

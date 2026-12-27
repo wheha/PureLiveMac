@@ -23,10 +23,7 @@ struct WindowChromeInstaller: NSViewRepresentable {
         nsView.onWindow = { window in
             Self.apply(to: window, appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
         }
-        if let window = nsView.window {
-            onWindowResolved?(window)
-            Self.apply(to: window, appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
-        }
+        nsView.applyIfNeeded(appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
     }
 
     static func apply(to window: NSWindow?, appearanceMode: AppearanceMode, isVideoFullScreen: Bool = false) {
@@ -94,6 +91,8 @@ final class ChromeAnchorView: NSView {
     var onWindowResolved: ((NSWindow) -> Void)?
 
     private weak var observedWindow: NSWindow?
+    private var lastAppliedAppearance: AppearanceMode?
+    private var lastAppliedFullScreen: Bool?
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -102,13 +101,30 @@ final class ChromeAnchorView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        let windowChanged = (observedWindow !== window)
         detachObservers()
+        if windowChanged {
+            lastAppliedAppearance = nil
+            lastAppliedFullScreen = nil
+        }
         if let window {
             observedWindow = window
             installObservers(for: window)
-            onWindowResolved?(window)
+            if windowChanged {
+                onWindowResolved?(window)
+            }
         }
         onWindow?(window)
+    }
+
+    func applyIfNeeded(appearanceMode: AppearanceMode, isVideoFullScreen: Bool) {
+        guard let window else { return }
+        if lastAppliedAppearance == appearanceMode && lastAppliedFullScreen == isVideoFullScreen {
+            return
+        }
+        lastAppliedAppearance = appearanceMode
+        lastAppliedFullScreen = isVideoFullScreen
+        WindowChromeInstaller.apply(to: window, appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
     }
 
     override func removeFromSuperview() {
