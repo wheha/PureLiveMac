@@ -96,10 +96,7 @@ final class HuyaSite: LiveSite {
         // Source quality is bitRate 0. Keep FLV and HLS of that same tier.
         // FLV is listed first because that is the line Pure Live uses for the
         // highest picture; HLS is the fallback of the same quality, not a lower one.
-        let ordered = snapshot.lines.sorted { lhs, rhs in
-            if lhs.isFLV != rhs.isFLV { return lhs.isFLV && !rhs.isFLV }
-            return lhs.streamName < rhs.streamName
-        }
+        let ordered = snapshot.lines.filter(\.isFLV) + snapshot.lines.filter { !$0.isFLV }
         let headers = [
             "User-Agent": mobileUA,
             "Referer": "https://www.huya.com/",

@@ -175,18 +175,17 @@ final class DouyuSite: LiveSite {
             "Origin": "https://www.douyu.com",
         ]
         let primaryCDN = JSONBox.string(playData["rtmp_cdn"])
-        let cdns = Self.parseCDNs(from: playData)
+        let cdns = Self.prioritizeCDNs(Self.parseCDNs(from: playData))
         let primaryLabel = Self.cdnDisplayName(code: primaryCDN, in: cdns, index: 1, url: primaryURL)
-        var lines = [
-            PlayLine(
-                url: primaryURL,
-                format: primaryURL.lowercased().contains(".m3u8") ? .hls : .flv,
-                codec: nil,
-                headers: playHeaders,
-                label: primaryLabel,
-                leaseDuration: Self.leaseDuration(for: primaryURL)
-            )
-        ]
+        let primaryLine = PlayLine(
+            url: primaryURL,
+            format: primaryURL.lowercased().contains(".m3u8") ? .hls : .flv,
+            codec: nil,
+            headers: playHeaders,
+            label: primaryLabel,
+            leaseDuration: Self.leaseDuration(for: primaryURL)
+        )
+        var lines = [primaryLine]
 
         // Resolve up to 3 backup CDNs concurrently, keeping only those matching
         // the exact acknowledged rate cohort so 原画 is never silently downgraded.
@@ -194,18 +193,19 @@ final class DouyuSite: LiveSite {
         if !backupCDNs.isEmpty {
             let targetRate = applied ?? requestedRate
             let roomId = room.roomId
-            let extras = await withTaskGroup(of: (Int, PlayLine?).self) { group in
+            let extras = await withTaskGroup(of: (Int, Bool, PlayLine?).self) { group in
                 for (offset, entry) in backupCDNs.enumerated() {
                     group.addTask { [weak self] in
-                        guard let self else { return (offset, nil) }
+                        guard let self else { return (offset, false, nil) }
                         guard let data = try? await self.requestPlayData(roomId: roomId, rate: targetRate, cdn: entry.code),
                               let rawURL = try? self.playURL(from: data) else {
-                            return (offset, nil)
+                            return (offset, false, nil)
                         }
                         if let applied, let extraRate = JSONBox.int(data["rate"]), extraRate != applied {
-                            return (offset, nil)
+                            return (offset, false, nil)
                         }
                         let url = Self.patchDouyuExpiry(rawURL)
+                        let isSCDN = entry.code.lowercased().hasPrefix("scdn")
                         let line = PlayLine(
                             url: url,
                             format: url.lowercased().contains(".m3u8") ? .hls : .flv,
@@ -214,18 +214,35 @@ final class DouyuSite: LiveSite {
                             label: Self.cdnDisplayName(code: entry.code, in: cdns, index: offset + 2, url: url),
                             leaseDuration: Self.leaseDuration(for: url)
                         )
-                        return (offset, line)
+                        return (offset, isSCDN, line)
                     }
                 }
-                var collected: [(Int, PlayLine)] = []
-                for await (offset, line) in group {
-                    if let line { collected.append((offset, line)) }
+                var collected: [(Int, Bool, PlayLine)] = []
+                for await (offset, isSCDN, line) in group {
+                    if let line { collected.append((offset, isSCDN, line)) }
                 }
-                return collected.sorted { $0.0 < $1.0 }.map(\.1)
+                return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
             }
             var seen = Set(lines.map(\.url))
-            for line in extras where seen.insert(line.url).inserted {
-                lines.append(line)
+            if primaryCDN.lowercased().hasPrefix("scdn") {
+                var preferred: [PlayLine] = []
+                var fallback: [PlayLine] = []
+                for (isSCDN, line) in extras where seen.insert(line.url).inserted {
+                    if isSCDN {
+                        fallback.append(line)
+                    } else {
+                        preferred.append(line)
+                    }
+                }
+                if !preferred.isEmpty {
+                    lines = preferred + [primaryLine] + fallback
+                } else {
+                    lines.append(contentsOf: fallback)
+                }
+            } else {
+                for (_, line) in extras where seen.insert(line.url).inserted {
+                    lines.append(line)
+                }
             }
         }
 
@@ -251,6 +268,19 @@ final class DouyuSite: LiveSite {
         }
         let renewSeconds = max(positiveExpire - 45, (positiveExpire * 3) / 4)
         return TimeInterval(renewSeconds)
+    }
+
+    static func prioritizeCDNs(_ cdns: [(code: String, name: String)]) -> [(code: String, name: String)] {
+        var regular: [(code: String, name: String)] = []
+        var scdn: [(code: String, name: String)] = []
+        for entry in cdns {
+            if entry.code.lowercased().hasPrefix("scdn") {
+                scdn.append(entry)
+            } else {
+                regular.append(entry)
+            }
+        }
+        return regular + scdn
     }
 
     static func parseCDNs(from playData: [String: Any]) -> [(code: String, name: String)] {

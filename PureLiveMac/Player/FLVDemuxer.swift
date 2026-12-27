@@ -171,9 +171,10 @@ struct FLVTimestampNormalizer {
 
         let candidate = raw64 + offsetMs
         lastRawMs = raw
-        if candidate > prevNorm {
-            lastNormalizedMs = candidate
+        if candidate < prevNorm {
+            return prevNorm
         }
+        lastNormalizedMs = candidate
         return candidate
     }
 

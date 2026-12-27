@@ -136,9 +136,9 @@ enum LatencyProfile: String, Codable, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .ultraLow: return "目标缓冲 0.50s，紧贴直播前沿，适合稳定宽带"
-        case .balanced: return "目标缓冲 0.80s，兼顾低延迟与抗抖动"
-        case .smooth: return "目标缓冲 1.30s，优先避免卡顿，适合无线/跨网观看"
+        case .ultraLow: return "目标缓冲 0.55s，紧贴直播前沿，适合稳定宽带"
+        case .balanced: return "目标缓冲 0.85s，兼顾低延迟与抗抖动"
+        case .smooth: return "目标缓冲 1.35s，优先避免卡顿，适合无线/跨网观看"
         }
     }
 
@@ -175,6 +175,8 @@ struct PlaybackMetricsSnapshot: Equatable {
     var fps: Double = 0
     var bitrateKbps: Double = 0
     var bufferSeconds: Double = 0
+    var targetBufferSeconds: Double = 0
+    var reorderDelayMs: Int = 0
     var playbackRate: Float = 1.0
     var droppedFrames: Int = 0
     var totalFrames: Int = 0

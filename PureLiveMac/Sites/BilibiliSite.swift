@@ -209,14 +209,15 @@ final class BilibiliSite: LiveSite {
             if formatRank(lhs.format) != formatRank(rhs.format) {
                 return formatRank(lhs.format) < formatRank(rhs.format)
             }
-            // Same highest qn: HEVC is the same 原画 tier, not a lower quality.
-            let leftHEVC = lhs.codec.lowercased().contains("hevc") || lhs.codec.lowercased().contains("h265")
-            let rightHEVC = rhs.codec.lowercased().contains("hevc") || rhs.codec.lowercased().contains("h265")
-            if leftHEVC != rightHEVC { return leftHEVC && !rightHEVC }
             // Prefer official CDN edges over mcdn P2P/relay hosts for lower latency & stalls.
             let leftMCDN = Self.isMCDN(lhs.url)
             let rightMCDN = Self.isMCDN(rhs.url)
             if leftMCDN != rightMCDN { return !leftMCDN && rightMCDN }
+            // Same highest qn & CDN class: prefer source AVC before server-reencoded HEVC
+            // (matches pure_live _codecRank and avoids deep 600ms+ HEVC B-frame pyramids).
+            let leftAVC = lhs.codec.lowercased().contains("avc") || lhs.codec.lowercased().contains("h264")
+            let rightAVC = rhs.codec.lowercased().contains("avc") || rhs.codec.lowercased().contains("h264")
+            if leftAVC != rightAVC { return leftAVC && !rightAVC }
             return false
         }
         guard let applied = candidates.first?.qn else {

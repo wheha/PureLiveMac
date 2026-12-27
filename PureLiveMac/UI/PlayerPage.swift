@@ -662,7 +662,15 @@ private struct PlaybackStatsHUD: View {
             statRow("协议", snapshot.formatLabel)
             statRow("帧率", snapshot.fps > 0 ? String(format: "%.1f fps", snapshot.fps) : "—")
             statRow("码率", snapshot.bitrateKbps > 0 ? String(format: "%.0f kbps", snapshot.bitrateKbps) : "—")
-            statRow("缓冲", String(format: "%.2f s", snapshot.bufferSeconds))
+            statRow(
+                "缓冲",
+                snapshot.targetBufferSeconds > 0
+                    ? String(format: "%.2f / %.2f s", snapshot.bufferSeconds, snapshot.targetBufferSeconds)
+                    : String(format: "%.2f s", snapshot.bufferSeconds)
+            )
+            if snapshot.reorderDelayMs > 0 {
+                statRow("B帧", "\(snapshot.reorderDelayMs) ms")
+            }
             statRow("倍速", String(format: "%.2f×%@", snapshot.playbackRate, snapshot.isCatchingUp ? " 缓冲" : ""))
             statRow("丢帧", "\(snapshot.droppedFrames) / \(snapshot.totalFrames)")
             if let ms = snapshot.firstFrameMs {

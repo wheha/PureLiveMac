@@ -52,8 +52,8 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     // MARK: - Demux-queue-confined state
 
-    private let maxVideoRendererLeadMs: Int64 = 1_100
-    private let maxAudioRendererLeadMs: Int64 = 1_200
+    private var effectiveVideoRendererLeadMs: Int64 { max(1_500, maxObservedCTSMs + 1_000) }
+    private var effectiveAudioRendererLeadMs: Int64 { max(1_600, effectiveVideoRendererLeadMs + 100) }
     private let emergencyVideoQueueCap = 1_200
 
     private var urlSession: URLSession?
@@ -69,6 +69,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     private var primingBuffer = LivePrimingBuffer<BufferedMediaPacket>()
     private var primingTimer: DispatchSourceTimer?
     private var feedTimer: DispatchSourceTimer?
+    private var syncTimer: DispatchSourceTimer?
 
     private var videoQueue = PacketQueue<BufferedMediaPacket>()
     private var audioQueue = PacketQueue<BufferedMediaPacket>()
@@ -89,7 +90,14 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     private var snapRequested = false
     private var snapRequestedAt: TimeInterval = 0
     private var lastVideoDTSMs: Int64?
+    private var latestVideoDTSMs: Int64?
     private var latestVideoPTSMs: Int64?
+    private var maxObservedCTSMs: Int64 = 0
+    private var minObservedCTSMs: Int64 = 0
+    private var lastKeyframeDTSMs: Int64?
+    private var lastVideoPacketArrivalAt: TimeInterval?
+    private var playbackResumedAt: TimeInterval = 0
+    private var chunkParsedVideoFrame = false
     private var lastReportedBuffering = false
     private var streamHealthyReported = false
     private var lastAudioReadyReported = false
@@ -200,6 +208,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                 self.pausedAt = CACurrentMediaTime()
                 self.synchronizer.rate = 0
                 self.cancelFeedTimer()
+                self.cancelSyncTimer()
                 self.suspendActiveTaskIfNeeded()
                 self.publishBuffering(false)
             } else {
@@ -211,8 +220,12 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                 }
                 self.resumeActiveTaskIfNeeded()
                 if self.started && !self.syncController.isRebuffering {
+                    let now = CACurrentMediaTime()
+                    self.playbackResumedAt = now
+                    self.lastVideoPacketArrivalAt = now
                     self.synchronizer.rate = 1.0
                     self.feedRenderers()
+                    self.startSyncTimerIfNeeded()
                 }
             }
         }
@@ -310,6 +323,8 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                     fps: self.measuredFPS,
                     bitrateKbps: self.measuredBitrateKbps,
                     bufferSeconds: buffered,
+                    targetBufferSeconds: max(self.syncController.effectiveTarget, self.syncController.requiredFloor),
+                    reorderDelayMs: Int(self.maxObservedCTSMs),
                     playbackRate: self.synchronizer.rate,
                     droppedFrames: perf.dropped,
                     totalFrames: perf.total,
@@ -349,7 +364,14 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         audioClock.reset()
         updateSharedState(codecName: "正在连接 · VideoToolbox", audioReady: false, audioSampleRate: 0)
         lastVideoDTSMs = nil
+        latestVideoDTSMs = nil
         latestVideoPTSMs = nil
+        maxObservedCTSMs = 0
+        minObservedCTSMs = 0
+        lastKeyframeDTSMs = nil
+        lastVideoPacketArrivalAt = nil
+        playbackResumedAt = 0
+        chunkParsedVideoFrame = false
 
         flvBuffer.reset()
         flvHeaderParsed = false
@@ -394,6 +416,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         activeGeneration &+= 1
         cancelPrimingTimer()
         cancelFeedTimer()
+        cancelSyncTimer()
         cancelStandbyOnQueue(invokeCompletionWith: false)
         stopWaitingForVideoReady()
         resumeActiveTaskIfNeeded()
@@ -419,13 +442,21 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         waitingForKeyframe = true
         snapRequested = false
         lastVideoDTSMs = nil
+        latestVideoDTSMs = nil
         latestVideoPTSMs = nil
+        maxObservedCTSMs = 0
+        minObservedCTSMs = 0
+        lastKeyframeDTSMs = nil
+        lastVideoPacketArrivalAt = nil
+        playbackResumedAt = 0
+        chunkParsedVideoFrame = false
         publishBuffering(false)
     }
 
     private func stopSynchronously() {
         cancelPrimingTimer()
         cancelFeedTimer()
+        cancelSyncTimer()
         standbyTimeoutWork?.cancel()
         standbyTimeoutWork = nil
         standbyTask?.cancel()
@@ -516,6 +547,10 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     private func processPrimaryChunk(_ chunk: Data) {
         flvBuffer.append(chunk)
+        let now = CACurrentMediaTime()
+        let preChunkRawSafe = (started && !paused) ? rawSafeLiveBufferedSeconds() : nil
+        let preChunkLastVideoAt = lastVideoPacketArrivalAt
+        chunkParsedVideoFrame = false
         do {
             if !flvHeaderParsed {
                 guard try flvBuffer.popFLVHeader() else { return }
@@ -524,11 +559,29 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             while let tag = flvBuffer.popTag() {
                 try handlePrimaryTag(tag)
             }
+            if chunkParsedVideoFrame {
+                if started && !paused && now - playbackResumedAt >= 0.40 {
+                    if let prevAt = preChunkLastVideoAt {
+                        syncController.recordStreamMetrics(
+                            maxCTSSec: Double(maxObservedCTSMs) / 1000.0,
+                            burstGapSec: now - prevAt,
+                            now: now
+                        )
+                    }
+                    if let preRaw = preChunkRawSafe, !syncController.isRebuffering {
+                        if syncController.recordPreChunkTrough(safeBufferedSeconds: preRaw, now: now) == .rebufferingPause {
+                            synchronizer.rate = 0
+                            publishBuffering(true)
+                        }
+                    }
+                }
+                lastVideoPacketArrivalAt = now
+            }
             if !started {
-                evaluatePrimingRelease(now: CACurrentMediaTime())
+                evaluatePrimingRelease(now: now)
             } else if !paused {
                 feedRenderers()
-                evaluateLiveSync(now: CACurrentMediaTime())
+                evaluateLiveSync(now: now)
             }
         } catch {
             stopOnQueue(removeDisplayedImage: false)
@@ -574,6 +627,10 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             guard let format = videoFormat else { return }
             let dtsMs = timestampNormalizer.normalizeVideo(tag.timestamp)
             let ptsMs = dtsMs + ctsMs
+            let clampedCTS = min(max(ctsMs, -2_000), 2_000)
+            chunkParsedVideoFrame = true
+            maxObservedCTSMs = max(maxObservedCTSMs, clampedCTS)
+            minObservedCTSMs = min(minObservedCTSMs, clampedCTS)
             let item = BufferedMediaPacket(
                 isVideo: true,
                 dtsMs: dtsMs,
@@ -586,6 +643,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             if !started {
                 primingBuffer.append(
                     packet: item,
+                    dtsMs: dtsMs,
                     ptsMs: ptsMs,
                     isVideo: true,
                     isKeyframe: isKeyframe,
@@ -594,10 +652,17 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                 )
             } else {
                 videoQueue.append(item)
-                if let latest = latestVideoPTSMs {
-                    latestVideoPTSMs = max(latest, ptsMs)
-                } else {
-                    latestVideoPTSMs = ptsMs
+                latestVideoDTSMs = max(latestVideoDTSMs ?? dtsMs, dtsMs)
+                latestVideoPTSMs = max(latestVideoPTSMs ?? ptsMs, ptsMs)
+                if isKeyframe {
+                    if let prevKFDTS = lastKeyframeDTSMs, dtsMs > prevKFDTS {
+                        syncController.recordStreamMetrics(
+                            maxCTSSec: Double(maxObservedCTSMs) / 1000.0,
+                            gopSeconds: Double(dtsMs - prevKFDTS) / 1000.0,
+                            now: CACurrentMediaTime()
+                        )
+                    }
+                    lastKeyframeDTSMs = dtsMs
                 }
                 if videoQueue.count > emergencyVideoQueueCap {
                     suspendActiveTaskIfNeeded()
@@ -638,6 +703,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             if !started {
                 primingBuffer.append(
                     packet: item,
+                    dtsMs: ptsMs,
                     ptsMs: ptsMs,
                     isVideo: false,
                     isKeyframe: false,
@@ -674,20 +740,34 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             return
         }
         cancelPrimingTimer()
-        let drained = primingBuffer.drain()
+        let drained = primingBuffer.drain(config: syncController.config)
         guard let firstVideo = drained.entries.first(where: { $0.isVideo && $0.isKeyframe }) else {
             startPrimingTimer()
             return
         }
 
+        maxObservedCTSMs = max(maxObservedCTSMs, drained.maxCTSMs)
+        minObservedCTSMs = min(minObservedCTSMs, drained.minCTSMs)
+        syncController.recordStreamMetrics(
+            maxCTSSec: Double(maxObservedCTSMs) / 1000.0,
+            gopSeconds: drained.observedGOPSeconds,
+            now: now
+        )
+
         // Move drained packets into the paced queues instead of flooding the renderer.
         videoQueue.reset()
         audioQueue.reset()
+        latestVideoDTSMs = firstVideo.dtsMs
         latestVideoPTSMs = firstVideo.ptsMs
+        lastKeyframeDTSMs = firstVideo.dtsMs
         for entry in drained.entries {
             if entry.isVideo {
                 videoQueue.append(entry.packet)
+                latestVideoDTSMs = max(latestVideoDTSMs ?? entry.dtsMs, entry.dtsMs)
                 latestVideoPTSMs = max(latestVideoPTSMs ?? entry.ptsMs, entry.ptsMs)
+                if entry.isKeyframe {
+                    lastKeyframeDTSMs = max(lastKeyframeDTSMs ?? entry.dtsMs, entry.dtsMs)
+                }
             } else {
                 audioQueue.append(entry.packet)
             }
@@ -700,9 +780,12 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         enqueueBoundedInitialLead(anchorPTSMs: firstVideo.ptsMs)
 
         started = true
+        playbackResumedAt = now
+        lastVideoPacketArrivalAt = now
         synchronizer.setRate(paused ? 0 : 1.0, time: startTime)
         publishBuffering(false)
         scheduleFirstFrameCheck(generation: activeGeneration, remainingAttempts: 6)
+        startSyncTimerIfNeeded()
 
         if !videoQueue.isEmpty || !audioQueue.isEmpty {
             startFeedTimerIfNeeded()
@@ -717,13 +800,13 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     }
 
     private func enqueueBoundedInitialLead(anchorPTSMs: Int64) {
-        let videoLimitMs = anchorPTSMs + maxVideoRendererLeadMs
+        let videoLimitMs = anchorPTSMs + effectiveVideoRendererLeadMs
         while let next = videoQueue.peek(), next.dtsMs <= videoLimitMs {
             guard videoRenderer.isReadyForMoreMediaData else { break }
             _ = videoQueue.pop()
             enqueueVideoPacket(next)
         }
-        let audioLimitMs = anchorPTSMs + maxAudioRendererLeadMs
+        let audioLimitMs = anchorPTSMs + effectiveAudioRendererLeadMs
         while let next = audioQueue.peek(), next.ptsMs <= audioLimitMs {
             guard audioRenderer.isReadyForMoreMediaData else { break }
             _ = audioQueue.pop()
@@ -749,8 +832,8 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
         let currentSeconds = CMTimeGetSeconds(synchronizer.currentTime())
         let currentMs: Int64 = currentSeconds.isFinite ? Int64(currentSeconds * 1000.0) : (lastVideoDTSMs ?? 0)
-        let videoLimitMs = currentMs + maxVideoRendererLeadMs
-        let audioLimitMs = currentMs + maxAudioRendererLeadMs
+        let videoLimitMs = currentMs + effectiveVideoRendererLeadMs
+        let audioLimitMs = currentMs + effectiveAudioRendererLeadMs
 
         while let next = videoQueue.peek(), next.dtsMs <= videoLimitMs {
             if !videoRenderer.isReadyForMoreMediaData {
@@ -799,13 +882,34 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         feedTimer = nil
     }
 
-    /// Finds the latest keyframe in `videoQueue` that already has `effectiveTarget`
-    /// of trailing video buffered behind it, and atomically snaps straight there.
+    private func startSyncTimerIfNeeded() {
+        guard syncTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: demuxQueue)
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(50))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.started, !self.paused else {
+                self?.cancelSyncTimer()
+                return
+            }
+            self.evaluateLiveSync(now: CACurrentMediaTime())
+        }
+        syncTimer = timer
+        timer.resume()
+    }
+
+    private func cancelSyncTimer() {
+        syncTimer?.cancel()
+        syncTimer = nil
+    }
+
+    /// Finds the latest keyframe in `videoQueue` that already has enough safe DTS
+    /// trailing video buffered behind it, and atomically snaps straight there.
     @discardableResult
     private func tryPerformPreBufferedSnap(now: TimeInterval) -> Bool {
-        guard let latestPTS = latestVideoPTSMs else { return false }
-        let minTrailMs = Int64((syncController.effectiveTarget * 1000.0).rounded())
-        guard let kfIndex = videoQueue.lastIndex(where: { $0.keyframe && (latestPTS - $0.ptsMs) >= minTrailMs }) else {
+        guard let latestDTS = latestVideoDTSMs else { return false }
+        let safeFrontierMs = latestDTS + min(0, minObservedCTSMs)
+        let minTrailMs = Int64((max(syncController.effectiveTarget, syncController.requiredFloor) * 1000.0).rounded())
+        guard let kfIndex = videoQueue.lastIndex(where: { $0.keyframe && (safeFrontierMs - $0.ptsMs) >= minTrailMs }) else {
             return false
         }
         let kf = videoQueue.element(at: kfIndex)
@@ -827,6 +931,9 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
         enqueueBoundedInitialLead(anchorPTSMs: kf.ptsMs)
         synchronizer.setRate(paused ? 0 : 1.0, time: CMTime(value: kf.ptsMs, timescale: 1_000))
+        lastKeyframeDTSMs = kf.dtsMs
+        playbackResumedAt = now
+        lastVideoPacketArrivalAt = now
         snapRequested = false
         syncController.acknowledgeSnap(now: now)
         publishBuffering(false)
@@ -880,6 +987,9 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         case .keep:
             break
         case .resume:
+            feedRenderers()
+            playbackResumedAt = now
+            lastVideoPacketArrivalAt = now
             synchronizer.rate = 1.0
             publishBuffering(false)
         case .rebufferingPause:
@@ -892,13 +1002,18 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
     }
 
-    private func totalLiveBufferedSeconds() -> Double {
-        guard started, let latestPTSMs = latestVideoPTSMs else {
+    private func rawSafeLiveBufferedSeconds() -> Double {
+        guard started, let latestDTSMs = latestVideoDTSMs else {
             return primingBuffer.bufferedVideoSeconds
         }
         let currentSeconds = CMTimeGetSeconds(synchronizer.currentTime())
         guard currentSeconds.isFinite else { return 0 }
-        return max(0, (Double(latestPTSMs) / 1000.0) - currentSeconds)
+        let safeFrontierMs = latestDTSMs + min(0, minObservedCTSMs)
+        return (Double(safeFrontierMs) / 1000.0) - currentSeconds
+    }
+
+    private func totalLiveBufferedSeconds() -> Double {
+        max(0, rawSafeLiveBufferedSeconds())
     }
 
     // MARK: - Backpressure (only emergency cap or renderer-ready wakeup)
@@ -1006,7 +1121,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         let completion = standbySwitchCompletion
         standbySwitchCompletion = nil
 
-        let anchorMs = (latestVideoPTSMs ?? lastVideoDTSMs ?? 0) + 16
+        let anchorMs = max(latestVideoDTSMs ?? 0, latestVideoPTSMs ?? 0, lastVideoDTSMs ?? 0) + 16
 
         let oldTask = activeTask
         resumeActiveTaskIfNeeded()
@@ -1058,7 +1173,12 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             audioFormat: nil
         )
         videoQueue.append(kfPacket)
+        latestVideoDTSMs = max(latestVideoDTSMs ?? dtsMs, dtsMs)
         latestVideoPTSMs = max(latestVideoPTSMs ?? ptsMs, ptsMs)
+        lastKeyframeDTSMs = dtsMs
+        let now = CACurrentMediaTime()
+        playbackResumedAt = now
+        lastVideoPacketArrivalAt = now
 
         while let nextTag = flvBuffer.popTag() {
             try? handlePrimaryTag(nextTag)

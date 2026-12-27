@@ -140,6 +140,14 @@ final class FLVDemuxerTests: XCTestCase {
         XCTAssertEqual(vZero, 100_032)
     }
 
+    func testTimestampNormalizerClampsSmallBackwardDTSJitter() {
+        var norm = FLVTimestampNormalizer()
+        XCTAssertEqual(norm.normalizeVideo(1_000), 1_000)
+        XCTAssertEqual(norm.normalizeVideo(1_033), 1_033)
+        XCTAssertEqual(norm.normalizeVideo(1_032), 1_033)
+        XCTAssertEqual(norm.normalizeVideo(1_066), 1_066)
+    }
+
     private func makeFLVHeader() -> Data {
         Data([0x46, 0x4c, 0x56, 0x01, 0x05, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00])
     }

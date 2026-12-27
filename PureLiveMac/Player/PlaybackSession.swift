@@ -199,9 +199,6 @@ final class PlaybackSession: ObservableObject {
     }
 
     private func preferredStartIndex() -> Int {
-        if let hevc = lines.firstIndex(where: { Self.isFLV($0) && Self.isHEVC($0) }) {
-            return hevc
-        }
         if let flv = lines.firstIndex(where: { Self.isFLV($0) }) {
             return flv
         }
@@ -217,11 +214,6 @@ final class PlaybackSession: ObservableObject {
 
     private static func isFLV(_ line: PlayLine) -> Bool {
         line.format == .flv || line.url.lowercased().contains(".flv")
-    }
-
-    private static func isHEVC(_ line: PlayLine) -> Bool {
-        let codec = (line.codec ?? "").lowercased()
-        return codec.contains("hevc") || codec.contains("h265") || codec.contains("hev1") || codec.contains("hvc1")
     }
 
     private func handlePlaybackFailure(_ message: String) {
