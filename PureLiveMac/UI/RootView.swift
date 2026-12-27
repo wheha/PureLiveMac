@@ -810,25 +810,10 @@ struct RootView: View {
     }
 
     private func startLibraryStatusRefresh(targets: [LiveRoom], targetSection: SidebarDestination) {
-        let isFavorites = (targetSection == .favorites)
         refreshingLibrary = true
         libraryRefreshTask = Task { @MainActor in
             var iterator = targets.makeIterator()
             var pendingBatch: [LiveRoom] = []
-
-            func flushBatch() {
-                guard !pendingBatch.isEmpty else { return }
-                library.applyRefreshedDetails(pendingBatch)
-                pendingBatch.removeAll(keepingCapacity: true)
-                guard !Task.isCancelled, activeSection == targetSection, !searching else { return }
-                let source = isFavorites ? library.favorites : library.history
-                rooms = library.preparedLibraryView(
-                    from: source,
-                    sortLiveFirst: isFavorites,
-                    forceRefresh: false,
-                    maxRefreshCount: 0
-                ).display
-            }
 
             await withTaskGroup(of: LiveRoom?.self) { group in
                 let maxConcurrent = min(6, targets.count)
@@ -850,7 +835,8 @@ struct RootView: View {
                     if let refreshed {
                         pendingBatch.append(refreshed)
                         if pendingBatch.count >= 4 {
-                            flushBatch()
+                            flushLibraryBatch(pendingBatch, targetSection: targetSection)
+                            pendingBatch.removeAll(keepingCapacity: true)
                         }
                     }
                     if let next = iterator.next() {
@@ -864,12 +850,29 @@ struct RootView: View {
                 }
             }
 
-            flushBatch()
+            if !pendingBatch.isEmpty {
+                flushLibraryBatch(pendingBatch, targetSection: targetSection)
+            }
             if !Task.isCancelled {
                 refreshingLibrary = false
                 libraryRefreshTask = nil
             }
         }
+    }
+
+    @MainActor
+    private func flushLibraryBatch(_ batch: [LiveRoom], targetSection: SidebarDestination) {
+        guard !batch.isEmpty else { return }
+        library.applyRefreshedDetails(batch)
+        guard !Task.isCancelled, activeSection == targetSection, !searching else { return }
+        let isFavorites = (targetSection == .favorites)
+        let source = isFavorites ? library.favorites : library.history
+        rooms = library.preparedLibraryView(
+            from: source,
+            sortLiveFirst: isFavorites,
+            forceRefresh: false,
+            maxRefreshCount: 0
+        ).display
     }
 
     private func loadBrowseRooms() async throws -> [LiveRoom] {
