@@ -18,7 +18,7 @@ final class DouyuSite: LiveSite {
         let json = try await HTTPClient.getJSON("https://m.douyu.com/api/cate/list", headers: mobileHeaders)
         let data = JSONBox.dict(JSONBox.dict(json)["data"])
         let children = JSONBox.array(data["cate2Info"])
-        var categories = JSONBox.array(data["cate1Info"]).compactMap { item -> LiveCategory? in
+        let categories = JSONBox.array(data["cate1Info"]).compactMap { item -> LiveCategory? in
             let row = JSONBox.dict(item)
             let parentId = JSONBox.string(row["cate1Id"])
             let parentName = JSONBox.string(row["cate1Name"])
