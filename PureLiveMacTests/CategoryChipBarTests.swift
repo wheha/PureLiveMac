@@ -255,11 +255,20 @@ final class CategoryChipBarTests: XCTestCase {
             view.trackingAreas + view.subviews.flatMap { collectTrackingAreas(in: $0) }
         }
 
+        func collectOwnedTrackingAreas(in view: NSView) -> [NSTrackingArea] {
+            view.trackingAreas.filter { $0.owner === view }
+                + view.subviews.flatMap { collectOwnedTrackingAreas(in: $0) }
+        }
+
         var totalActiveAreas = 0
         for item in visibleItems {
-            let areas = collectTrackingAreas(in: item.view)
-            totalActiveAreas += areas.count
-            for area in areas {
+            let allAreas = collectTrackingAreas(in: item.view)
+            for area in allAreas {
+                XCTAssertFalse(area.options.contains(.mouseMoved))
+            }
+            let ownedAreas = collectOwnedTrackingAreas(in: item.view)
+            totalActiveAreas += ownedAreas.count
+            for area in ownedAreas {
                 XCTAssertTrue(area.options.contains(.mouseEnteredAndExited))
                 XCTAssertFalse(area.options.contains(.mouseMoved))
             }
@@ -277,7 +286,7 @@ final class CategoryChipBarTests: XCTestCase {
         )
         XCTAssertTrue(grid.isHidden)
         for item in grid.collectionViewForTesting.visibleItems() {
-            XCTAssertTrue(collectTrackingAreas(in: item.view).isEmpty)
+            XCTAssertTrue(collectOwnedTrackingAreas(in: item.view).isEmpty)
         }
 
         grid.update(
@@ -292,7 +301,7 @@ final class CategoryChipBarTests: XCTestCase {
         XCTAssertFalse(grid.isHidden)
         var restoredAreas = 0
         for item in grid.collectionViewForTesting.visibleItems() {
-            restoredAreas += collectTrackingAreas(in: item.view).count
+            restoredAreas += collectOwnedTrackingAreas(in: item.view).count
         }
         XCTAssertGreaterThan(restoredAreas, 0)
     }
