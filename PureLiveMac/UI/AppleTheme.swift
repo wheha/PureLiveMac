@@ -88,3 +88,103 @@ extension LivePlatform {
         }
     }
 }
+
+/// AppKit hover sensor that tracks only enter/exit boundaries (never `.mouseMoved`)
+/// so moving the cursor produces zero Mach IPC wakeups inside the rect.
+struct BoundaryHoverView: NSViewRepresentable {
+    var isEnabled: Bool = true
+    var onHoverChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> BoundaryHoverNSView {
+        let view = BoundaryHoverNSView()
+        view.onHoverChange = onHoverChange
+        view.isEnabled = isEnabled
+        return view
+    }
+
+    func updateNSView(_ nsView: BoundaryHoverNSView, context: Context) {
+        nsView.onHoverChange = onHoverChange
+        if nsView.isEnabled != isEnabled {
+            nsView.isEnabled = isEnabled
+        }
+    }
+}
+
+final class BoundaryHoverNSView: NSView {
+    var isEnabled: Bool = true {
+        didSet {
+            if oldValue != isEnabled {
+                syncState()
+            }
+        }
+    }
+    var onHoverChange: ((Bool) -> Void)?
+
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncState()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        clearHoverIfNeeded()
+        updateTrackingAreas()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateTrackingAreas()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else {
+            trackingArea = nil
+            clearHoverIfNeeded()
+            return
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor, !isHovered else { return }
+        isHovered = true
+        onHoverChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard isHovered else { return }
+        isHovered = false
+        onHoverChange?(false)
+    }
+
+    private func syncState() {
+        if !isEnabled || window == nil {
+            clearHoverIfNeeded()
+        }
+        updateTrackingAreas()
+    }
+
+    private func clearHoverIfNeeded() {
+        guard isHovered else { return }
+        isHovered = false
+        onHoverChange?(false)
+    }
+}

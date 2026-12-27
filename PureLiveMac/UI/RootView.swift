@@ -986,10 +986,12 @@ private struct OpenRoomSidebarRow: View {
             }
         }
         .padding(.vertical, 1)
-        .onHover { entered in
-            if hovering != entered {
-                hovering = entered
+        .background(
+            BoundaryHoverView(isEnabled: true) { entered in
+                if hovering != entered {
+                    hovering = entered
+                }
             }
-        }
+        )
     }
 }

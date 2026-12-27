@@ -203,19 +203,12 @@ private struct RoomCardCoverHoverOverlay: View {
             .allowsHitTesting(hovering || favorite)
         }
         .contentShape(RoundedRectangle(cornerRadius: AppleTheme.cardCornerRadius, style: .continuous))
-        .onHover { entered in
-            guard isInteractive else {
-                if hovering { hovering = false }
-                return
+        .background(
+            BoundaryHoverView(isEnabled: isInteractive) { entered in
+                if hovering != entered {
+                    hovering = entered
+                }
             }
-            if hovering != entered {
-                hovering = entered
-            }
-        }
-        .onChange(of: isInteractive) { _, active in
-            if !active && hovering {
-                hovering = false
-            }
-        }
+        )
     }
 }

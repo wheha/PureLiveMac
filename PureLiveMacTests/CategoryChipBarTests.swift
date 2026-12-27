@@ -132,4 +132,60 @@ final class CategoryChipBarTests: XCTestCase {
         XCTAssertFalse(strip.isHidden)
         XCTAssertTrue(strip.chipButtonsForTesting.allSatisfy { !$0.trackingAreas.isEmpty })
     }
+
+    func testBoundaryHoverViewUsesOnlyEnterExitAndDropsTrackingWhenDisabled() {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = host
+
+        let sensor = BoundaryHoverNSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        sensor.isEnabled = true
+        host.addSubview(sensor)
+        sensor.updateTrackingAreas()
+
+        XCTAssertNil(sensor.hitTest(NSPoint(x: 50, y: 50)))
+        XCTAssertEqual(sensor.trackingAreas.count, 1)
+        let options = sensor.trackingAreas[0].options
+        XCTAssertTrue(options.contains(.mouseEnteredAndExited))
+        XCTAssertFalse(options.contains(.mouseMoved))
+
+        sensor.isEnabled = false
+        XCTAssertTrue(sensor.trackingAreas.isEmpty)
+    }
+
+    func testPlayerNSViewRemovesMouseMovedWhenControlsVisible() {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 450),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 450))
+        window.contentView = host
+
+        let playerView = PlayerNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 450))
+        playerView.isInteractive = true
+        playerView.isHidden = false
+        playerView.controlsVisible = true
+        host.addSubview(playerView)
+        playerView.updateTrackingAreas()
+
+        XCTAssertEqual(playerView.trackingAreas.count, 1)
+        XCTAssertFalse(playerView.trackingAreas[0].options.contains(.mouseMoved))
+
+        playerView.controlsVisible = false
+        XCTAssertEqual(playerView.trackingAreas.count, 1)
+        XCTAssertTrue(playerView.trackingAreas[0].options.contains(.mouseMoved))
+
+        playerView.isInteractive = false
+        playerView.updateTrackingAreas()
+        XCTAssertTrue(playerView.trackingAreas.isEmpty)
+    }
 }

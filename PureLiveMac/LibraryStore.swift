@@ -45,6 +45,9 @@ final class LibraryStore: ObservableObject {
         let existing = history.first(where: { $0.id == room.id })
             ?? favorites.first(where: { $0.id == room.id })
         let entry = existing.map { $0.merged(with: room) } ?? room
+        if history.first == entry {
+            return
+        }
         history.removeAll { $0.id == room.id }
         history.insert(entry, at: 0)
         if history.count > 80 { history = Array(history.prefix(80)) }

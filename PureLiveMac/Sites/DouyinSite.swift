@@ -124,17 +124,17 @@ final class DouyinSite: LiveSite {
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {
-        try await loadSnapshot(room.roomId, force: true).room
+        try await loadSnapshot(room.roomId, maxAge: 0).room
     }
 
     func qualities(for room: LiveRoom) async throws -> [LiveQuality] {
-        let snapshot = try await loadSnapshot(room.roomId)
+        let snapshot = try await loadSnapshot(room.roomId, maxAge: 30)
         guard !snapshot.qualities.isEmpty else { throw SiteError.message("抖音没有返回画质列表") }
         return snapshot.qualities
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
-        let snapshot = try await loadSnapshot(room.roomId, force: true)
+        let snapshot = try await loadSnapshot(room.roomId, maxAge: 8, consumeForResolve: true)
         guard let selected = snapshot.qualities.first(where: { $0.id == quality.id }) ?? SiteRegistry.highestQuality(in: snapshot.qualities),
               let urls = snapshot.urls[selected.id], !urls.isEmpty else {
             throw SiteError.message("抖音没有返回可播放地址")
@@ -162,8 +162,23 @@ final class DouyinSite: LiveSite {
         return PlayResolution(quality: selected, appliedQualityName: selected.name, lines: lines)
     }
 
-    private func loadSnapshot(_ roomId: String, force: Bool = false) async throws -> DouyinSnapshot {
-        if !force, let cached = withStateLock({ snapshots[roomId] }) { return cached }
+    private func loadSnapshot(
+        _ roomId: String,
+        maxAge: TimeInterval? = nil,
+        consumeForResolve: Bool = false
+    ) async throws -> DouyinSnapshot {
+        let cached: DouyinSnapshot? = withStateLock {
+            guard let entry = snapshots[roomId] else { return nil }
+            guard let maxAge else { return entry }
+            guard maxAge > 0, Date().timeIntervalSince(entry.fetchedAt) < maxAge else { return nil }
+            if consumeForResolve {
+                guard !entry.usedForResolve else { return nil }
+                snapshots[roomId]?.usedForResolve = true
+                return entry
+            }
+            return entry
+        }
+        if let cached { return cached }
         let html = try await HTTPClient.getText(
             "https://live.douyin.com/\(roomId)",
             headers: try await headers(referer: "https://live.douyin.com/")
@@ -196,7 +211,13 @@ final class DouyinSite: LiveSite {
         for quality in qualities {
             urls[quality.id] = playableURLs(JSONBox.dict(streams[quality.id]))
         }
-        let snapshot = DouyinSnapshot(room: room, qualities: qualities, urls: urls)
+        let snapshot = DouyinSnapshot(
+            room: room,
+            qualities: qualities,
+            urls: urls,
+            fetchedAt: Date(),
+            usedForResolve: consumeForResolve
+        )
         withStateLock {
             snapshots[roomId] = snapshot
         }
@@ -613,4 +634,6 @@ private struct DouyinSnapshot {
     var room: LiveRoom
     var qualities: [LiveQuality]
     var urls: [String: [String]]
+    var fetchedAt: Date
+    var usedForResolve: Bool = false
 }

@@ -9,7 +9,13 @@ final class ImageCache: @unchecked Sendable {
 
     private let cache = NSCache<NSString, CGImage>()
     private let session: URLSession
-    private let decodeQueue = DispatchQueue(label: "app.purelive.image.decode", qos: .utility, attributes: .concurrent)
+    private let decodeQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "app.purelive.image.decode"
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .utility
+        return queue
+    }()
 
     private init() {
         cache.countLimit = 140
@@ -54,7 +60,7 @@ final class ImageCache: @unchecked Sendable {
 
     private func downsample(data: Data, maxPixelSize: Int) async -> CGImage? {
         await withCheckedContinuation { continuation in
-            decodeQueue.async {
+            decodeQueue.addOperation {
                 let sourceOptions: [CFString: Any] = [
                     kCGImageSourceShouldCache: false,
                 ]
@@ -77,10 +83,22 @@ final class ImageCache: @unchecked Sendable {
 
 struct CachedAsyncImage<Placeholder: View>: View {
     let urlString: String
-    var maxPixelSize: Int = 480
+    let maxPixelSize: Int
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var cgImage: CGImage?
+
+    init(
+        urlString: String,
+        maxPixelSize: Int = 480,
+        @ViewBuilder placeholder: @escaping () -> Placeholder
+    ) {
+        self.urlString = urlString
+        self.maxPixelSize = maxPixelSize
+        self.placeholder = placeholder
+        let key = "\(urlString)|\(maxPixelSize)"
+        _cgImage = State(initialValue: ImageCache.shared.cachedCGImage(for: key))
+    }
 
     var body: some View {
         Group {
@@ -95,10 +113,14 @@ struct CachedAsyncImage<Placeholder: View>: View {
         .task(id: "\(urlString)|\(maxPixelSize)") {
             let key = "\(urlString)|\(maxPixelSize)"
             if let cached = ImageCache.shared.cachedCGImage(for: key) {
-                cgImage = cached
+                if cgImage !== cached {
+                    cgImage = cached
+                }
                 return
             }
-            cgImage = nil
+            if cgImage != nil {
+                cgImage = nil
+            }
             let loaded = await ImageCache.shared.loadCGImage(urlString: urlString, maxPixelSize: maxPixelSize)
             if !Task.isCancelled {
                 cgImage = loaded

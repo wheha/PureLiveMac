@@ -75,12 +75,12 @@ final class HuyaSite: LiveSite {
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {
-        let snapshot = try await loadSnapshot(room.roomId, force: true)
+        let snapshot = try await loadSnapshot(room.roomId, maxAge: 0)
         return snapshot.room
     }
 
     func qualities(for room: LiveRoom) async throws -> [LiveQuality] {
-        let snapshot = try await loadSnapshot(room.roomId)
+        let snapshot = try await loadSnapshot(room.roomId, maxAge: 30)
         let rates = snapshot.rates.isEmpty ? [(name: "原画", bitRate: 0)] : snapshot.rates
         return QualityPolicy.huyaQualities(rates: rates, loggedIn: AccountStore.shared.isLoggedIn(.huya))
     }
@@ -93,7 +93,7 @@ final class HuyaSite: LiveSite {
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
-        let snapshot = try await loadSnapshot(room.roomId, force: true)
+        let snapshot = try await loadSnapshot(room.roomId, maxAge: 8, consumeForResolve: true)
         let bitRate = Int(quality.requestValue) ?? 0
         let uid = try await anonymousUID()
         // Source quality is bitRate 0. Keep FLV and HLS of that same tier.
@@ -200,8 +200,23 @@ final class HuyaSite: LiveSite {
         }
     }
 
-    private func loadSnapshot(_ roomId: String, force: Bool = false) async throws -> HuyaRoomSnapshot {
-        if !force, let cached = withCacheLock({ roomCache[roomId] }) { return cached }
+    private func loadSnapshot(
+        _ roomId: String,
+        maxAge: TimeInterval? = nil,
+        consumeForResolve: Bool = false
+    ) async throws -> HuyaRoomSnapshot {
+        let cached: HuyaRoomSnapshot? = withCacheLock {
+            guard let entry = roomCache[roomId] else { return nil }
+            guard let maxAge else { return entry }
+            guard maxAge > 0, Date().timeIntervalSince(entry.fetchedAt) < maxAge else { return nil }
+            if consumeForResolve {
+                guard !entry.usedForResolve else { return nil }
+                roomCache[roomId]?.usedForResolve = true
+                return entry
+            }
+            return entry
+        }
+        if let cached { return cached }
         var pageHeaders = ["User-Agent": pageUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
         let loginCookie = AccountStore.shared.cookie(for: .huya)
         if !loginCookie.isEmpty { pageHeaders["Cookie"] = loginCookie }
@@ -265,7 +280,13 @@ final class HuyaSite: LiveSite {
             area: area.isEmpty ? JSONBox.string(roomData["gameFullName"]) : area,
             status: living ? .live : .offline
         )
-        let snapshot = HuyaRoomSnapshot(room: room, lines: lines, rates: rates)
+        let snapshot = HuyaRoomSnapshot(
+            room: room,
+            lines: lines,
+            rates: rates,
+            fetchedAt: Date(),
+            usedForResolve: consumeForResolve
+        )
         withCacheLock {
             roomCache[roomId] = snapshot
         }
@@ -441,4 +462,6 @@ private struct HuyaRoomSnapshot {
     var room: LiveRoom
     var lines: [HuyaLine]
     var rates: [(name: String, bitRate: Int)]
+    var fetchedAt: Date
+    var usedForResolve: Bool = false
 }

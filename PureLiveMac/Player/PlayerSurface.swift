@@ -94,7 +94,13 @@ final class PlayerNSView: NSView {
     private var lastAppliedLayout: (bounds: CGRect, scale: CGFloat, gravity: AVLayerVideoGravity, useAV: Bool)?
 
     var isInteractive = true
-    var controlsVisible = true
+    var controlsVisible = true {
+        didSet {
+            if oldValue != controlsVisible {
+                updateTrackingAreas()
+            }
+        }
+    }
     var onPointerActivity: (() -> Void)?
     var onDoubleClick: (() -> Void)?
 
@@ -131,9 +137,16 @@ final class PlayerNSView: NSView {
             pointerFilter.reset()
             return
         }
+        // Only subscribe to high-frequency .mouseMoved while controls are hidden
+        // so WindowServer sends zero IPC wakeups while the user interacts or moves
+        // with controls already visible.
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect]
+        if !controlsVisible {
+            options.insert(.mouseMoved)
+        }
         let area = NSTrackingArea(
             rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: options,
             owner: self,
             userInfo: nil
         )

@@ -7,8 +7,10 @@ final class DouyuSite: LiveSite {
     /// Pure Live signs each process with a fresh 32-hex device id. The old
     /// fixed sample id is widely reused and is not what the original app sends.
     private let deviceId = DouyuSite.storedDeviceId()
+    private let stateLock = NSLock()
     private var encryption: [String: Any] = [:]
     private var encryptionFetchedAt = 0
+    private var cachedPlayData: (roomId: String, appliedRate: Int?, data: [String: Any], fetchedAt: Date)?
 
     func categories() async throws -> [LiveCategory] {
         let mobileHeaders = [
@@ -139,6 +141,9 @@ final class DouyuSite: LiveSite {
 
     func qualities(for room: LiveRoom) async throws -> [LiveQuality] {
         let playData = try await requestPlayData(roomId: room.roomId, rate: -1, cdn: "")
+        withStateLock {
+            cachedPlayData = (room.roomId, JSONBox.int(playData["rate"]), playData, Date())
+        }
         let rates = JSONBox.array(playData["multirates"]).compactMap { item -> (Int, String)? in
             let row = JSONBox.dict(item)
             guard let rate = JSONBox.int(row["rate"]) else { return nil }
@@ -157,13 +162,31 @@ final class DouyuSite: LiveSite {
     }
 
     func resetSession() {
-        encryption = [:]
-        encryptionFetchedAt = 0
+        withStateLock {
+            encryption = [:]
+            encryptionFetchedAt = 0
+            cachedPlayData = nil
+        }
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
         let requestedRate = Int(quality.requestValue) ?? -1
-        let playData = try await requestPlayData(roomId: room.roomId, rate: requestedRate, cdn: "")
+        let reusedPlayData: [String: Any]? = withStateLock {
+            guard let cached = cachedPlayData,
+                  cached.roomId == room.roomId,
+                  Date().timeIntervalSince(cached.fetchedAt) < 8.0,
+                  requestedRate == -1 || cached.appliedRate == requestedRate else {
+                return nil
+            }
+            cachedPlayData = nil
+            return cached.data
+        }
+        let playData: [String: Any]
+        if let reusedPlayData {
+            playData = reusedPlayData
+        } else {
+            playData = try await requestPlayData(roomId: room.roomId, rate: requestedRate, cdn: "")
+        }
         let primaryURL = Self.patchDouyuExpiry(try playURL(from: playData))
         let applied = JSONBox.int(playData["rate"])
         let appliedName: String
@@ -190,9 +213,9 @@ final class DouyuSite: LiveSite {
         )
         var lines = [primaryLine]
 
-        // Resolve up to 3 backup CDNs concurrently, keeping only those matching
+        // Resolve up to 2 backup CDNs concurrently, keeping only those matching
         // the exact acknowledged rate cohort so 原画 is never silently downgraded.
-        let backupCDNs = cdns.filter { $0.code != primaryCDN }.prefix(3)
+        let backupCDNs = cdns.filter { $0.code != primaryCDN }.prefix(2)
         if !backupCDNs.isEmpty {
             let targetRate = applied ?? requestedRate
             let roomId = room.roomId
@@ -329,12 +352,12 @@ final class DouyuSite: LiveSite {
     }
 
     private func signedBody(roomId: String, rate: Int, cdn: String, force: Bool) async throws -> String {
-        try await refreshEncryption(force: force)
-        let key = JSONBox.string(encryption["key"])
-        let rand = JSONBox.string(encryption["rand_str"])
-        let encTime = JSONBox.int(encryption["enc_time"]) ?? 0
+        let enc = try await refreshEncryption(force: force)
+        let key = JSONBox.string(enc["key"])
+        let rand = JSONBox.string(enc["rand_str"])
+        let encTime = JSONBox.int(enc["enc_time"]) ?? 0
         let timestamp = Int(Date().timeIntervalSince1970)
-        let salt = JSONBox.int(encryption["is_special"]) == 1 ? "" : "\(roomId)\(timestamp)"
+        let salt = JSONBox.int(enc["is_special"]) == 1 ? "" : "\(roomId)\(timestamp)"
         var secret = rand
         for _ in 0..<encTime {
             secret = Hashing.md5(secret + key)
@@ -342,7 +365,7 @@ final class DouyuSite: LiveSite {
         let auth = Hashing.md5(secret + key + salt)
         var components = URLComponents()
         components.queryItems = [
-            URLQueryItem(name: "enc_data", value: JSONBox.string(encryption["enc_data"])),
+            URLQueryItem(name: "enc_data", value: JSONBox.string(enc["enc_data"])),
             URLQueryItem(name: "tt", value: "\(timestamp)"),
             URLQueryItem(name: "did", value: playbackDeviceId()),
             URLQueryItem(name: "auth", value: auth),
@@ -357,9 +380,14 @@ final class DouyuSite: LiveSite {
         return components.percentEncodedQuery ?? ""
     }
 
-    private func refreshEncryption(force: Bool) async throws {
+    private func refreshEncryption(force: Bool) async throws -> [String: Any] {
         let now = Int(Date().timeIntervalSince1970)
-        if !force, !encryption.isEmpty, now - encryptionFetchedAt < 300 { return }
+        if !force, let cached = withStateLock({ () -> [String: Any]? in
+            guard !encryption.isEmpty, now - encryptionFetchedAt < 300 else { return nil }
+            return encryption
+        }) {
+            return cached
+        }
         let json = try await HTTPClient.getJSON(
             "https://www.douyu.com/wgapi/livenc/liveweb/websec/getEncryption",
             query: ["did": playbackDeviceId()],
@@ -369,8 +397,17 @@ final class DouyuSite: LiveSite {
         guard !JSONBox.string(data["key"]).isEmpty, !JSONBox.string(data["enc_data"]).isEmpty else {
             throw SiteError.message("斗鱼签名材料无效")
         }
-        encryption = data
-        encryptionFetchedAt = now
+        withStateLock {
+            encryption = data
+            encryptionFetchedAt = now
+        }
+        return data
+    }
+
+    private func withStateLock<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body()
     }
 
     private func playURL(from data: [String: Any]) throws -> String {
