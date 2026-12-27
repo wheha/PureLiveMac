@@ -165,18 +165,36 @@ struct RootView: View {
             wireCommandCenter()
             syncCommandCenterState()
         }
-        .onChange(of: selectedRoomID) { _, _ in syncCommandCenterState() }
-        .onChange(of: isVideoFullScreen) { _, _ in syncCommandCenterState() }
-        .onChange(of: isAlwaysOnTop) { _, _ in syncCommandCenterState() }
-        .onChange(of: openedRooms.count) { _, _ in syncCommandCenterState() }
-        .onChange(of: searchFieldFocused) { _, _ in syncCommandCenterState() }
-        .onChange(of: searching) { _, _ in syncCommandCenterState() }
-        .onChange(of: activeSection) { _, _ in syncCommandCenterState() }
-        .onChange(of: categories.count) { _, _ in syncCommandCenterState() }
-        .onChange(of: platform) { _, _ in syncCommandCenterState() }
+        .onChange(of: rootCommandSyncKey) { _, _ in syncCommandCenterState() }
         .task { await loadAllCategories() }
         .task(id: reloadKey) { await reload(clearFirst: true) }
         .task { await runScreenshotDemoIfNeeded() }
+    }
+
+    private struct RootCommandSyncKey: Equatable {
+        var selectedRoomID: String?
+        var isVideoFullScreen: Bool
+        var isAlwaysOnTop: Bool
+        var openedRoomCount: Int
+        var searchFieldFocused: Bool
+        var searching: Bool
+        var activeSection: SidebarDestination
+        var categoryCount: Int
+        var platform: LivePlatform
+    }
+
+    private var rootCommandSyncKey: RootCommandSyncKey {
+        RootCommandSyncKey(
+            selectedRoomID: selectedRoomID,
+            isVideoFullScreen: isVideoFullScreen,
+            isAlwaysOnTop: isAlwaysOnTop,
+            openedRoomCount: openedRooms.count,
+            searchFieldFocused: searchFieldFocused,
+            searching: searching,
+            activeSection: activeSection,
+            categoryCount: categories.count,
+            platform: platform
+        )
     }
 
     private var reloadKey: String {

@@ -134,105 +134,125 @@ struct PlayerPage: View {
 
     private var activeRoom: LiveRoom { detail ?? room }
 
+    private struct PlayerCommandSyncKey: Equatable {
+        var isActive: Bool
+        var isFullScreen: Bool
+        var paused: Bool
+        var muted: Bool
+        var aspectFill: Bool
+        var canPiP: Bool
+        var isPiPActive: Bool
+        var isFavorite: Bool
+        var showStatsHUD: Bool
+        var qualityCount: Int
+        var lineCount: Int
+        var title: String
+        var nick: String
+    }
+
+    private var commandSyncKey: PlayerCommandSyncKey {
+        PlayerCommandSyncKey(
+            isActive: isActive,
+            isFullScreen: isFullScreen,
+            paused: session.paused,
+            muted: session.muted,
+            aspectFill: session.aspectFill,
+            canPiP: session.pipManager.isPiPPossible,
+            isPiPActive: session.pipManager.isPiPActive,
+            isFavorite: library.isFavorite(activeRoom),
+            showStatsHUD: showStatsHUD,
+            qualityCount: qualities.count,
+            lineCount: session.lines.count,
+            title: activeRoom.title,
+            nick: activeRoom.nick
+        )
+    }
+
     var body: some View {
-        playerStage
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
-            .onAppear {
-            showStatsHUD = preferences.showStatsHUD
-            session.setStatsEnabled(isActive && showStatsHUD)
-            session.setLatencyProfile(preferences.latencyProfile)
-            session.setAspectFill(preferences.preferredAspectFill)
-            if isActive {
-                wireCommandCenterIfActive()
-                syncCommandCenterPlayerState()
-            }
-            syncMediaRemote()
-        }
-        .onChange(of: preferences.latencyProfile) { _, newProfile in
-            session.setLatencyProfile(newProfile)
-        }
-        .onChange(of: preferences.showStatsHUD) { _, newValue in
-            showStatsHUD = newValue
-            session.setStatsEnabled(isActive && newValue)
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: showStatsHUD) { _, newValue in
-            session.setStatsEnabled(isActive && newValue)
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: session.paused) { _, _ in
-            syncCommandCenterPlayerState()
-            syncMediaRemote()
-        }
-        .onChange(of: session.muted) { _, _ in
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: session.aspectFill) { _, _ in
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: session.pipManager.isPiPPossible) { _, _ in
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: session.pipManager.isPiPActive) { _, pipActive in
-            onPiPChanged?(pipActive)
-            syncCommandCenterPlayerState()
-            syncMediaRemote()
-            if !pipActive && !isActive {
-                sleepPlayback()
-            }
-        }
-        .onChange(of: library.favorites.count) { _, _ in
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: qualities.count) { _, _ in
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: session.lines.count) { _, _ in
-            syncCommandCenterPlayerState()
-        }
-        .onChange(of: detail?.title) { _, _ in
-            syncMediaRemote()
-        }
-        .task(id: isActive) {
-            if isActive {
-                wireCommandCenterIfActive()
-                syncCommandCenterPlayerState()
-                showStatsHUD = preferences.showStatsHUD
-                session.setStatsEnabled(showStatsHUD)
-                if session.statusText == "尚未播放" || session.statusText == "已休眠" || lastResolution == nil {
-                    await start()
+        playerObservedStage
+            .task(id: isActive) {
+                if isActive {
+                    wireCommandCenterIfActive()
+                    syncCommandCenterPlayerState()
+                    showStatsHUD = preferences.showStatsHUD
+                    session.setStatsEnabled(showStatsHUD)
+                    if session.statusText == "尚未播放" || session.statusText == "已休眠" || lastResolution == nil {
+                        await start()
+                    } else {
+                        revealControls()
+                        syncMediaRemote()
+                    }
                 } else {
-                    revealControls()
-                    syncMediaRemote()
+                    commandCenter.releasePlayerOwner(playerOwnerID)
+                    controlsAutoHide.cancel()
+                    clearOSD()
+                    session.setStatsEnabled(false)
+                    if !session.pipManager.isPiPActive {
+                        sleepPlayback()
+                    } else {
+                        syncMediaRemote()
+                    }
                 }
-            } else {
+            }
+            .onAppear {
+                showStatsHUD = preferences.showStatsHUD
+                session.setStatsEnabled(isActive && showStatsHUD)
+                session.setLatencyProfile(preferences.latencyProfile)
+                session.setAspectFill(preferences.preferredAspectFill)
+                if isActive {
+                    wireCommandCenterIfActive()
+                    syncCommandCenterPlayerState()
+                }
+                syncMediaRemote()
+            }
+            .onDisappear {
                 commandCenter.releasePlayerOwner(playerOwnerID)
                 controlsAutoHide.cancel()
                 clearOSD()
                 session.setStatsEnabled(false)
                 if !session.pipManager.isPiPActive {
-                    sleepPlayback()
-                } else {
-                    syncMediaRemote()
+                    mediaRemote.deactivate()
+                    session.pipManager.reset()
+                    session.stop()
                 }
             }
-        }
-        .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
-            guard isActive else { return }
-            Task { await start() }
-        }
-        .onDisappear {
-            commandCenter.releasePlayerOwner(playerOwnerID)
-            controlsAutoHide.cancel()
-            clearOSD()
-            session.setStatsEnabled(false)
-            if !session.pipManager.isPiPActive {
-                mediaRemote.deactivate()
-                session.pipManager.reset()
-                session.stop()
+    }
+
+    private var playerObservedStage: some View {
+        playerPreferenceStage
+            .onChange(of: session.pipManager.isPiPActive) { _, pipActive in
+                onPiPChanged?(pipActive)
+                if !pipActive && !isActive {
+                    sleepPlayback()
+                }
             }
-        }
+            .onChange(of: commandSyncKey) { _, _ in
+                if isActive {
+                    wireCommandCenterIfActive()
+                    syncCommandCenterPlayerState()
+                }
+                syncMediaRemote()
+            }
+            .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
+                guard isActive else { return }
+                Task { await start() }
+            }
+    }
+
+    private var playerPreferenceStage: some View {
+        playerStage
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .onChange(of: preferences.latencyProfile) { _, newProfile in
+                session.setLatencyProfile(newProfile)
+            }
+            .onChange(of: preferences.showStatsHUD) { _, newValue in
+                showStatsHUD = newValue
+                session.setStatsEnabled(isActive && newValue)
+            }
+            .onChange(of: showStatsHUD) { _, newValue in
+                session.setStatsEnabled(isActive && newValue)
+            }
     }
 
     // MARK: - Composed Stage (split for fast SwiftUI type-checking)
