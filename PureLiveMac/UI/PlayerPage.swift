@@ -4,8 +4,11 @@ import SwiftUI
 @MainActor
 final class ControlsAutoHideController {
     private let delay: TimeInterval
+    private let pollInterval: TimeInterval
     private let clock: () -> TimeInterval
-    private var deadline: TimeInterval = 0
+    private let mouseLocation: () -> CGPoint
+    private var lastActivityTime: TimeInterval = 0
+    private var lastMouseLocation: CGPoint?
     private var isHoveringControls = false
     private var scheduledWorkItem: DispatchWorkItem?
     private var generation: UInt64 = 0
@@ -15,10 +18,14 @@ final class ControlsAutoHideController {
 
     init(
         delay: TimeInterval = 3.2,
-        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        pollInterval: TimeInterval = 1.6,
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation }
     ) {
         self.delay = delay
+        self.pollInterval = pollInterval
         self.clock = clock
+        self.mouseLocation = mouseLocation
     }
 
     var hoveringControls: Bool { isHoveringControls }
@@ -35,18 +42,20 @@ final class ControlsAutoHideController {
 
     func bump(onHide: @escaping () -> Void) {
         self.onHide = onHide
+        lastActivityTime = clock()
+        lastMouseLocation = mouseLocation()
         guard !isHoveringControls else {
             cancelTimer()
             return
         }
-        deadline = clock() + delay
         guard scheduledWorkItem == nil else { return }
-        armTimer(after: delay)
+        armTimer(after: min(pollInterval, delay))
     }
 
     func cancel() {
         cancelTimer()
         isHoveringControls = false
+        lastMouseLocation = nil
         onHide = nil
     }
 
@@ -73,12 +82,21 @@ final class ControlsAutoHideController {
         if let token, token != generation { return }
         scheduledWorkItem = nil
         guard !isHoveringControls else { return }
-        let remaining = deadline - clock()
-        if remaining > 0.05 {
-            armTimer(after: remaining)
+        let now = clock()
+        let currentMouse = mouseLocation()
+        if let prev = lastMouseLocation, hypot(currentMouse.x - prev.x, currentMouse.y - prev.y) >= 3.0 {
+            lastMouseLocation = currentMouse
+            lastActivityTime = now
+            armTimer(after: min(pollInterval, delay))
             return
         }
-        onHide?()
+        lastMouseLocation = currentMouse
+        let elapsed = now - lastActivityTime
+        if elapsed >= delay - 0.05 {
+            onHide?()
+            return
+        }
+        armTimer(after: min(pollInterval, max(0.05, delay - elapsed)))
     }
 }
 
@@ -559,20 +577,22 @@ struct PlayerPage: View {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
         )
-        .onHover { hovering in
-            if hovering && !showControls {
-                showControls = true
-            }
-            controlsAutoHide.setHoveringControls(hovering) {
-                if ScreenshotDemo.enabled { return }
-                if showControls {
-                    showControls = false
+        .background(
+            BoundaryHoverView(isEnabled: isActive) { hovering in
+                if hovering && !showControls {
+                    showControls = true
                 }
-                if isFullScreen && isActive && !controlsAutoHide.hoveringControls {
-                    NSCursor.setHiddenUntilMouseMoves(true)
+                controlsAutoHide.setHoveringControls(hovering) {
+                    if ScreenshotDemo.enabled { return }
+                    if showControls {
+                        showControls = false
+                    }
+                    if isFullScreen && isActive && !controlsAutoHide.hoveringControls {
+                        NSCursor.setHiddenUntilMouseMoves(true)
+                    }
                 }
             }
-        }
+        )
     }
 
     private var volumeIcon: String {

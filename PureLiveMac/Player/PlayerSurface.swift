@@ -40,8 +40,8 @@ struct PlayerPointerActivityFilter {
         lastEmitTime = now
     }
 
-    mutating func reset() {
-        lastLocation = nil
+    mutating func reset(at initialLocation: CGPoint? = nil) {
+        lastLocation = initialLocation
         lastEmitTime = nil
     }
 }
@@ -88,13 +88,21 @@ struct PlayerSurface: NSViewRepresentable {
 final class PlayerNSView: NSView {
     private weak var session: PlaybackSession?
     private let avLayer = AVPlayerLayer()
-    private var trackingArea: NSTrackingArea?
+    internal private(set) var enterExitTrackingArea: NSTrackingArea?
+    internal private(set) var moveWakeTrackingArea: NSTrackingArea?
+    private var isPointerInside = false
     private var pointerFilter = PlayerPointerActivityFilter()
     private var lastAttachedUseAV: Bool?
     private var lastAppliedLayout: (bounds: CGRect, scale: CGFloat, gravity: AVLayerVideoGravity, useAV: Bool)?
 
     var isInteractive = true
-    var controlsVisible = true
+    var controlsVisible = true {
+        didSet {
+            if oldValue != controlsVisible {
+                syncMoveWakeTrackingArea()
+            }
+        }
+    }
     var onPointerActivity: (() -> Void)?
     var onDoubleClick: (() -> Void)?
 
@@ -121,28 +129,81 @@ final class PlayerNSView: NSView {
         return super.hitTest(point)
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateTrackingAreas()
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
-        guard isInteractive, !isHidden else {
-            trackingArea = nil
+        guard isInteractive, !isHidden, window != nil else {
+            removeAllTrackingAreas()
+            isPointerInside = false
             pointerFilter.reset()
             return
         }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
+        let inside = isMouseCurrentlyInsideBounds()
+        isPointerInside = inside
+        // Keep enter/exit tracking stable across controlsVisible flips so AppKit
+        // never synthesizes a spurious mouseEntered when the HUD auto-hides.
+        if enterExitTrackingArea == nil {
+            var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect]
+            if inside {
+                options.insert(.assumeInside)
+            }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: options,
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            enterExitTrackingArea = area
+        }
+        syncMoveWakeTrackingArea()
+    }
+
+    private func syncMoveWakeTrackingArea() {
+        let needsMoveWake = isInteractive && !isHidden && window != nil && !controlsVisible
+        if needsMoveWake {
+            if moveWakeTrackingArea == nil {
+                pointerFilter.reset(at: window?.mouseLocationOutsideOfEventStream)
+                let area = NSTrackingArea(
+                    rect: .zero,
+                    options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                    owner: self,
+                    userInfo: nil
+                )
+                addTrackingArea(area)
+                moveWakeTrackingArea = area
+            }
+        } else if let moveWakeTrackingArea {
+            removeTrackingArea(moveWakeTrackingArea)
+            self.moveWakeTrackingArea = nil
+        }
+    }
+
+    private func removeAllTrackingAreas() {
+        if let enterExitTrackingArea {
+            removeTrackingArea(enterExitTrackingArea)
+            self.enterExitTrackingArea = nil
+        }
+        if let moveWakeTrackingArea {
+            removeTrackingArea(moveWakeTrackingArea)
+            self.moveWakeTrackingArea = nil
+        }
+    }
+
+    private func isMouseCurrentlyInsideBounds() -> Bool {
+        guard let window else { return false }
+        let locationInWindow = window.mouseLocationOutsideOfEventStream
+        let locationInView = convert(locationInWindow, from: nil)
+        return bounds.contains(locationInView)
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard isInteractive, !isHidden else { return }
+        guard isInteractive, !isHidden, !controlsVisible else { return }
+        isPointerInside = true
         if pointerFilter.shouldEmitMove(
             at: event.locationInWindow,
             controlsVisible: controlsVisible,
@@ -154,12 +215,20 @@ final class PlayerNSView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         guard isInteractive, !isHidden else { return }
+        let wasInside = isPointerInside
+        isPointerInside = true
+        guard !wasInside else { return }
         pointerFilter.recordImmediateEmit(now: ProcessInfo.processInfo.systemUptime)
         onPointerActivity?()
     }
 
+    override func mouseExited(with event: NSEvent) {
+        isPointerInside = false
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard isInteractive, !isHidden else { return }
+        isPointerInside = true
         pointerFilter.recordImmediateEmit(now: ProcessInfo.processInfo.systemUptime)
         onPointerActivity?()
         if event.clickCount == 2 {

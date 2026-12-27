@@ -148,6 +148,51 @@ final class FLVDemuxerTests: XCTestCase {
         XCTAssertEqual(norm.normalizeVideo(1_066), 1_066)
     }
 
+    func testByteBufferPopNextTagParsesIdenticalTagsWithoutIntermediateCopy() throws {
+        let videoPayload = Data([0x17, 0x01, 0x00, 0x00, 0x20, 0xaa, 0xbb, 0xcc])
+        let audioPayload = Data([0xaf, 0x01, 0x11, 0x22, 0x33, 0x44])
+        var stream = makeFLVHeader()
+        stream.append(makeFLVTag(type: 9, timestamp: 1_234, payload: videoPayload))
+        stream.append(makeFLVTag(type: 8, timestamp: 0x01020304, payload: audioPayload))
+
+        var buffer = FLVByteBuffer()
+        var headerParsed = false
+        var streamedTags: [(UInt8, UInt32, Data)] = []
+        var parsedVideo: FLVVideoPacket?
+        var parsedAudio: FLVAudioPacket?
+
+        for byte in stream {
+            buffer.append(Data([byte]))
+            if !headerParsed {
+                headerParsed = try buffer.popFLVHeader()
+            }
+            if headerParsed {
+                while buffer.popNextTag({ type, timestamp, payload in
+                    streamedTags.append((type, timestamp, Data(payload)))
+                    if type == 9 {
+                        parsedVideo = FLVPacketParser.parseVideo(payload)
+                    } else if type == 8 {
+                        parsedAudio = FLVPacketParser.parseAudio(payload)
+                    }
+                    return true
+                }) != nil {}
+            }
+        }
+
+        XCTAssertTrue(headerParsed)
+        XCTAssertEqual(streamedTags.count, 2)
+        XCTAssertEqual(streamedTags[0].0, 9)
+        XCTAssertEqual(streamedTags[0].1, 1_234)
+        XCTAssertEqual(streamedTags[0].2, videoPayload)
+        XCTAssertEqual(streamedTags[1].0, 8)
+        XCTAssertEqual(streamedTags[1].1, 0x01020304)
+        XCTAssertEqual(streamedTags[1].2, audioPayload)
+        XCTAssertEqual(parsedVideo, FLVPacketParser.parseVideo(videoPayload))
+        XCTAssertEqual(parsedAudio, FLVPacketParser.parseAudio(audioPayload))
+        XCTAssertEqual(buffer.readableCount, 0)
+        XCTAssertEqual(buffer.readOffset, 0)
+    }
+
     private func makeFLVHeader() -> Data {
         Data([0x46, 0x4c, 0x56, 0x01, 0x05, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00])
     }

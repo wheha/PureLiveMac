@@ -386,7 +386,13 @@ final class LiveSyncControllerTests: XCTestCase {
     @MainActor
     func testControlsAutoHideControllerCoalescesHighFrequencyBumpsWithoutRescheduling() {
         var now = 100.0
-        let controller = ControlsAutoHideController(delay: 3.2, clock: { now })
+        var pointer = CGPoint(x: 100, y: 100)
+        let controller = ControlsAutoHideController(
+            delay: 3.2,
+            pollInterval: 1.6,
+            clock: { now },
+            mouseLocation: { pointer }
+        )
         defer { controller.cancel() }
 
         var hidden = false
@@ -400,22 +406,32 @@ final class LiveSyncControllerTests: XCTestCase {
         XCTAssertEqual(controller.scheduleCount, 1)
         XCTAssertFalse(hidden)
 
-        // First scheduled fire at t = 103.2 sees remaining ~2.5s and re-arms once.
+        // Poll at t = 103.2 sees cursor moved (without .mouseMoved events) -> keeps visible & re-arms once.
         now = 103.2
+        pointer = CGPoint(x: 150, y: 100)
         controller.handleTimerFired()
         XCTAssertFalse(hidden)
         XCTAssertEqual(controller.scheduleCount, 2)
 
+        // Cursor stationary for 1.6s (< 3.2s delay) -> stays visible & re-arms for remaining 1.6s.
+        now = 104.8
+        controller.handleTimerFired()
+        XCTAssertFalse(hidden)
+        XCTAssertEqual(controller.scheduleCount, 3)
+
         // Hovering cancels the pending auto-hide and prevents firing.
         controller.setHoveringControls(true) { hidden = true }
-        now = 106.0
+        now = 107.0
         controller.handleTimerFired()
         XCTAssertFalse(hidden)
 
-        // Leaving hover re-arms cleanly, and firing after deadline hides controls.
+        // Leaving hover re-arms cleanly; stationary across delay hides controls.
         controller.setHoveringControls(false) { hidden = true }
-        XCTAssertEqual(controller.scheduleCount, 3)
-        now = 109.25
+        XCTAssertEqual(controller.scheduleCount, 4)
+        now = 108.6
+        controller.handleTimerFired()
+        XCTAssertFalse(hidden)
+        now = 110.25
         controller.handleTimerFired()
         XCTAssertTrue(hidden)
     }

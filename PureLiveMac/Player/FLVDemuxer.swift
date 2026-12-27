@@ -75,6 +75,24 @@ struct FLVByteBuffer {
         return FLVTag(type: tagType, timestamp: timestamp, payload: payload)
     }
 
+    /// Yields a scoped Data slice directly from internal storage before consuming
+    /// the tag bytes, avoiding an intermediate memcpy on every audio/video frame.
+    mutating func popNextTag<T>(_ body: (_ type: UInt8, _ timestamp: UInt32, _ payload: Data) throws -> T) rethrows -> T? {
+        guard readableCount >= 11 else { return nil }
+        let tagType = peekByte(at: 0) ?? 0
+        let dataSize = readUInt24BE(at: 1)
+        let total = 11 + dataSize + 4
+        guard readableCount >= total else { return nil }
+        let tsLower = readUInt24BE(at: 4)
+        let tsUpper = UInt32(peekByte(at: 7) ?? 0)
+        let timestamp = (tsUpper << 24) | UInt32(tsLower)
+        let payloadStart = storage.startIndex + readOffset + 11
+        let payloadEnd = payloadStart + dataSize
+        let result = try body(tagType, timestamp, storage[payloadStart..<payloadEnd])
+        consume(total)
+        return result
+    }
+
     private mutating func consume(_ count: Int) {
         readOffset += count
         if readOffset >= storage.count {

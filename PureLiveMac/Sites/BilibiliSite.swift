@@ -12,6 +12,7 @@ final class BilibiliSite: LiveSite {
     private var wbiUpdatedAt: Date?
     private var accessId = ""
     private var accessIdUpdatedAt: Date?
+    private var cachedPlayInfo: (roomId: String, qn: String, payload: [String: Any], fetchedAt: Date)?
 
     private let mixinTable = [
         46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
@@ -254,12 +255,23 @@ final class BilibiliSite: LiveSite {
                 }
             }
             let probedGranted = QualityPolicy.bilibiliGrantedQn(accept: Array(accepted), current: probedCurrent)
+            let finalGranted = max(granted, probedGranted)
+            if finalGranted > 0 {
+                withStateLock {
+                    cachedPlayInfo = (room.roomId, "\(finalGranted)", probed, Date())
+                }
+            }
             return QualityPolicy.bilibiliQualities(
                 accept: Array(accepted),
-                grantedQn: max(granted, probedGranted),
+                grantedQn: finalGranted,
                 descriptions: descriptions,
                 name: bilibiliQualityName
             )
+        }
+        if granted > 0 {
+            withStateLock {
+                cachedPlayInfo = (room.roomId, "\(granted)", payload, Date())
+            }
         }
         return QualityPolicy.bilibiliQualities(
             accept: Array(accepted),
@@ -278,11 +290,12 @@ final class BilibiliSite: LiveSite {
             wbiUpdatedAt = nil
             accessId = ""
             accessIdUpdatedAt = nil
+            cachedPlayInfo = nil
         }
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
-        let payload = try await playInfo(roomId: room.roomId, qn: quality.requestValue)
+        let payload = try await playInfo(roomId: room.roomId, qn: quality.requestValue, allowCached: true)
         let requested = Int(quality.requestValue)
         var candidates: [(url: String, qn: Int, protocolName: String, format: String, codec: String)] = []
         for item in codecPayloads(payload) {
@@ -372,7 +385,20 @@ final class BilibiliSite: LiveSite {
         url.lowercased().contains("mcdn")
     }
 
-    private func playInfo(roomId: String, qn: String) async throws -> [String: Any] {
+    private func playInfo(roomId: String, qn: String, allowCached: Bool = false) async throws -> [String: Any] {
+        if allowCached {
+            let hit: [String: Any]? = withStateLock {
+                guard let cached = cachedPlayInfo,
+                      cached.roomId == roomId,
+                      cached.qn == qn,
+                      Date().timeIntervalSince(cached.fetchedAt) < 8.0 else {
+                    return nil
+                }
+                cachedPlayInfo = nil
+                return cached.payload
+            }
+            if let hit { return hit }
+        }
         let json = try await HTTPClient.getJSON(
             "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo",
             query: [
@@ -396,6 +422,9 @@ final class BilibiliSite: LiveSite {
         }
         let playurl = JSONBox.dict(JSONBox.dict(JSONBox.dict(root["data"])["playurl_info"])["playurl"])
         guard !playurl.isEmpty else { throw SiteError.message("哔哩哔哩播放信息为空") }
+        withStateLock {
+            cachedPlayInfo = (roomId, qn, playurl, Date())
+        }
         return playurl
     }
 
