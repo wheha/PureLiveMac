@@ -174,6 +174,7 @@ final class FLVDemuxerTests: XCTestCase {
                     } else if type == 8 {
                         parsedAudio = FLVPacketParser.parseAudio(payload)
                     }
+                    return true
                 }) != nil {}
             }
         }
