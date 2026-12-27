@@ -135,133 +135,10 @@ struct PlayerPage: View {
     private var activeRoom: LiveRoom { detail ?? room }
 
     var body: some View {
-        ZStack {
-            Color.black
-
-            PlayerSurface(
-                session: session,
-                isInteractive: isActive,
-                controlsVisible: showControls,
-                onPointerActivity: {
-                    if isActive { revealControls() }
-                },
-                onDoubleClick: {
-                    if isActive { toggleFullScreen() }
-                }
-            )
-            .opacity(isActive || session.pipManager.isPiPActive ? 1 : 0)
-
-            if isActive && session.pipManager.isPiPActive {
-                VStack(spacing: 12) {
-                    Image(systemName: "pip.fill")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(.white.opacity(0.65))
-                    Text("正在画中画中播放")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
-                    Button("返回主窗口") {
-                        session.pipManager.stopPiP()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.84))
-                .environment(\.colorScheme, .dark)
-            }
-
-            if isActive && loading {
-                VStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text("正在获取最高画质")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(AppleTheme.playerHUDFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
-                )
-                .environment(\.colorScheme, .dark)
-                .tint(.white)
-            } else if isActive, let error = errorText ?? session.errorText {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.yellow.opacity(0.9))
-                    Text(error)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                    HStack(spacing: 10) {
-                        Button("重试") {
-                            Task { await start() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button("返回选台", action: leave)
-                            .buttonStyle(.bordered)
-                    }
-                }
-                .padding(22)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(AppleTheme.playerHUDFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
-                )
-                .environment(\.colorScheme, .dark)
-            }
-
-            if isActive {
-                VStack(spacing: 0) {
-                    if showControls || loading {
-                        topOverlayBar
-                            .transition(.opacity)
-                    }
-                    HStack(alignment: .top) {
-                        if showStatsHUD {
-                            PlaybackStatsHUD(snapshot: session.stats)
-                                .padding(.leading, 20)
-                                .padding(.top, 10)
-                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
-                        }
-                        Spacer()
-                    }
-                    Spacer(minLength: 0)
-                    if showControls || errorText != nil || session.errorText != nil {
-                        bottomControlDock
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 20)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-                }
-                .environment(\.colorScheme, .dark)
-                .animation(.easeInOut(duration: 0.18), value: showControls)
-                .animation(.snappy(duration: 0.2), value: showStatsHUD)
-            }
-
-            if isActive, let osdMessage {
-                VStack {
-                    PlayerOSDBanner(icon: osdIcon, message: osdMessage)
-                        .padding(.top, isFullScreen ? 68 : 58)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
-                    Spacer(minLength: 0)
-                }
-                .allowsHitTesting(false)
-                .animation(.easeOut(duration: 0.16), value: osdMessage)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
-        .onAppear {
+        playerStage
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .onAppear {
             showStatsHUD = preferences.showStatsHUD
             session.setStatsEnabled(isActive && showStatsHUD)
             session.setLatencyProfile(preferences.latencyProfile)
@@ -355,6 +232,152 @@ struct PlayerPage: View {
                 session.pipManager.reset()
                 session.stop()
             }
+        }
+    }
+
+    // MARK: - Composed Stage (split for fast SwiftUI type-checking)
+
+    private var playerStage: some View {
+        ZStack {
+            Color.black
+
+            PlayerSurface(
+                session: session,
+                isInteractive: isActive,
+                controlsVisible: showControls,
+                onPointerActivity: {
+                    if isActive { revealControls() }
+                },
+                onDoubleClick: {
+                    if isActive { toggleFullScreen() }
+                }
+            )
+            .opacity(isActive || session.pipManager.isPiPActive ? 1 : 0)
+
+            pipOverlay
+            stateOverlay
+            controlsOverlay
+            osdOverlay
+        }
+    }
+
+    @ViewBuilder
+    private var pipOverlay: some View {
+        if isActive && session.pipManager.isPiPActive {
+            VStack(spacing: 12) {
+                Image(systemName: "pip.fill")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.white.opacity(0.65))
+                Text("正在画中画中播放")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.88))
+                Button("返回主窗口") {
+                    session.pipManager.stopPiP()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.84))
+            .environment(\.colorScheme, .dark)
+        }
+    }
+
+    @ViewBuilder
+    private var stateOverlay: some View {
+        if isActive && loading {
+            VStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.regular)
+                Text("正在获取最高画质")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(AppleTheme.playerHUDFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
+            )
+            .environment(\.colorScheme, .dark)
+            .tint(.white)
+        } else if isActive, let error = errorText ?? session.errorText {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.yellow.opacity(0.9))
+                Text(error)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Button("重试") {
+                        Task { await start() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("返回选台", action: leave)
+                        .buttonStyle(.bordered)
+                }
+            }
+            .padding(22)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(AppleTheme.playerHUDFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
+            )
+            .environment(\.colorScheme, .dark)
+        }
+    }
+
+    @ViewBuilder
+    private var controlsOverlay: some View {
+        if isActive {
+            VStack(spacing: 0) {
+                if showControls || loading {
+                    topOverlayBar
+                        .transition(.opacity)
+                }
+                HStack(alignment: .top) {
+                    if showStatsHUD {
+                        PlaybackStatsHUD(snapshot: session.stats)
+                            .padding(.leading, 20)
+                            .padding(.top, 10)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+                    }
+                    Spacer()
+                }
+                Spacer(minLength: 0)
+                if showControls || errorText != nil || session.errorText != nil {
+                    bottomControlDock
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .animation(.easeInOut(duration: 0.18), value: showControls)
+            .animation(.snappy(duration: 0.2), value: showStatsHUD)
+        }
+    }
+
+    @ViewBuilder
+    private var osdOverlay: some View {
+        if isActive, let osdMessage {
+            VStack {
+                PlayerOSDBanner(icon: osdIcon, message: osdMessage)
+                    .padding(.top, isFullScreen ? 68 : 58)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.16), value: osdMessage)
         }
     }
 
