@@ -44,6 +44,7 @@ final class ImageCache: @unchecked Sendable {
             var request = URLRequest(url: url)
             request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await session.data(for: request)
+            guard !Task.isCancelled else { return nil }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 return nil
             }
@@ -59,13 +60,46 @@ final class ImageCache: @unchecked Sendable {
     }
 
     private func downsample(data: Data, maxPixelSize: Int) async -> CGImage? {
-        await withCheckedContinuation { continuation in
-            decodeQueue.addOperation {
+        guard !Task.isCancelled else { return nil }
+        final class DecodeOperation: Operation, @unchecked Sendable {
+            private let data: Data
+            private let maxPixelSize: Int
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<CGImage?, Never>?
+
+            init(data: Data, maxPixelSize: Int, continuation: CheckedContinuation<CGImage?, Never>) {
+                self.data = data
+                self.maxPixelSize = maxPixelSize
+                self.continuation = continuation
+            }
+
+            func resolve(_ image: CGImage?) {
+                lock.lock()
+                let pending = continuation
+                continuation = nil
+                lock.unlock()
+                pending?.resume(returning: image)
+            }
+
+            override func cancel() {
+                super.cancel()
+                resolve(nil)
+            }
+
+            override func main() {
+                if isCancelled {
+                    resolve(nil)
+                    return
+                }
                 let sourceOptions: [CFString: Any] = [
                     kCGImageSourceShouldCache: false,
                 ]
                 guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
-                    continuation.resume(returning: nil)
+                    resolve(nil)
+                    return
+                }
+                if isCancelled {
+                    resolve(nil)
                     return
                 }
                 let thumbOptions: [CFString: Any] = [
@@ -75,8 +109,43 @@ final class ImageCache: @unchecked Sendable {
                     kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                 ]
                 let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
-                continuation.resume(returning: cgImage)
+                resolve(cgImage)
             }
+        }
+
+        final class OperationBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var operation: DecodeOperation?
+            private var cancelled = false
+
+            func set(_ op: DecodeOperation) {
+                lock.lock()
+                operation = op
+                let shouldCancel = cancelled
+                lock.unlock()
+                if shouldCancel {
+                    op.cancel()
+                }
+            }
+
+            func cancel() {
+                lock.lock()
+                cancelled = true
+                let op = operation
+                lock.unlock()
+                op?.cancel()
+            }
+        }
+
+        let box = OperationBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let op = DecodeOperation(data: data, maxPixelSize: maxPixelSize, continuation: continuation)
+                box.set(op)
+                decodeQueue.addOperation(op)
+            }
+        } onCancel: {
+            box.cancel()
         }
     }
 }

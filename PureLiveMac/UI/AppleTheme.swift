@@ -21,6 +21,7 @@ enum AppleTheme {
     static let chipSelectedText = Color(nsColor: .windowBackgroundColor)
 
     static let liveRed = Color(red: 1.00, green: 0.23, blue: 0.19)
+    static let liveRedNSColor = NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1.0)
     static let accentBlue = Color(nsColor: .controlAccentColor)
     static let playerHUDFill = Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.84)
     static let playerHUDBorder = Color.white.opacity(0.16)
@@ -58,6 +59,15 @@ extension LivePlatform {
         case .huya: return Color(red: 1.000, green: 0.549, blue: 0.000)
         case .douyu: return Color(red: 1.000, green: 0.353, blue: 0.173)
         case .douyin: return Color(red: 0.145, green: 0.165, blue: 0.212)
+        }
+    }
+
+    var badgeNSColor: NSColor {
+        switch self {
+        case .bilibili: return NSColor(srgbRed: 0.984, green: 0.447, blue: 0.624, alpha: 1.0)
+        case .huya: return NSColor(srgbRed: 1.000, green: 0.549, blue: 0.000, alpha: 1.0)
+        case .douyu: return NSColor(srgbRed: 1.000, green: 0.353, blue: 0.173, alpha: 1.0)
+        case .douyin: return NSColor(srgbRed: 0.145, green: 0.165, blue: 0.212, alpha: 1.0)
         }
     }
 

@@ -439,34 +439,25 @@ struct RootView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 248, maximum: 324), spacing: 18)],
-                        spacing: 22
-                    ) {
-                        ForEach(rooms) { room in
-                            RoomCard(
-                                room: room,
-                                favorite: library.isFavorite(room),
-                                showPlatformBadge: showsPlatformBadgeOnCards,
-                                showLiveStatusBadge: showsLiveStatusBadgeOnCards,
-                                isCheckingLiveStatus: refreshingLibrary,
-                                isInteractive: !watching
-                            ) {
-                                open(room)
-                            } onFavorite: {
-                                library.toggleFavorite(room)
-                                if activeSection == .favorites && !searching {
-                                    rooms.removeAll { $0.id == room.id }
-                                }
-                            }
+                NativeRoomGrid(
+                    rooms: rooms,
+                    favoriteIDs: Set(library.favorites.map(\.id)),
+                    showPlatformBadge: showsPlatformBadgeOnCards,
+                    showLiveStatusBadge: showsLiveStatusBadgeOnCards,
+                    isCheckingLiveStatus: refreshingLibrary,
+                    isActive: !watching,
+                    scrollResetKey: reloadKey,
+                    onOpen: { room in
+                        open(room)
+                    },
+                    onFavorite: { room in
+                        library.toggleFavorite(room)
+                        if activeSection == .favorites && !searching {
+                            rooms.removeAll { $0.id == room.id }
                         }
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 18)
-                    .padding(.bottom, 28)
-                }
-                .clipped()
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .zIndex(1)
             }
         }

@@ -171,21 +171,129 @@ final class CategoryChipBarTests: XCTestCase {
         window.contentView = host
 
         let playerView = PlayerNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 450))
+        var pointerWakeCount = 0
+        playerView.onPointerActivity = { pointerWakeCount += 1 }
         playerView.isInteractive = true
         playerView.isHidden = false
         playerView.controlsVisible = true
         host.addSubview(playerView)
         playerView.updateTrackingAreas()
 
-        XCTAssertEqual(playerView.trackingAreas.count, 1)
-        XCTAssertFalse(playerView.trackingAreas[0].options.contains(.mouseMoved))
+        let initialEnterExit = playerView.enterExitTrackingArea
+        XCTAssertNotNil(initialEnterExit)
+        XCTAssertTrue(initialEnterExit!.options.contains(.mouseEnteredAndExited))
+        XCTAssertFalse(initialEnterExit!.options.contains(.mouseMoved))
+        XCTAssertNil(playerView.moveWakeTrackingArea)
 
+        // Flipping controlsVisible true -> false must keep enterExitTrackingArea stable,
+        // add a .mouseMoved-only wake area, and never emit spurious onPointerActivity.
         playerView.controlsVisible = false
-        XCTAssertEqual(playerView.trackingAreas.count, 1)
-        XCTAssertTrue(playerView.trackingAreas[0].options.contains(.mouseMoved))
+        XCTAssertTrue(playerView.enterExitTrackingArea === initialEnterExit)
+        XCTAssertNotNil(playerView.moveWakeTrackingArea)
+        XCTAssertTrue(playerView.moveWakeTrackingArea!.options.contains(.mouseMoved))
+        XCTAssertFalse(playerView.moveWakeTrackingArea!.options.contains(.mouseEnteredAndExited))
+        XCTAssertEqual(pointerWakeCount, 0)
+
+        // Flipping back to true removes only moveWakeTrackingArea.
+        playerView.controlsVisible = true
+        XCTAssertTrue(playerView.enterExitTrackingArea === initialEnterExit)
+        XCTAssertNil(playerView.moveWakeTrackingArea)
+        XCTAssertEqual(pointerWakeCount, 0)
 
         playerView.isInteractive = false
         playerView.updateTrackingAreas()
+        XCTAssertNil(playerView.enterExitTrackingArea)
+        XCTAssertNil(playerView.moveWakeTrackingArea)
         XCTAssertTrue(playerView.trackingAreas.isEmpty)
+    }
+
+    func testNativeRoomGridReusesItemsAndDropsTrackingWhenInactive() {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        window.contentView = host
+
+        let grid = NativeRoomGridView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        host.addSubview(grid)
+
+        let rooms = (0..<12).map { index in
+            LiveRoom(
+                platform: .bilibili,
+                roomId: "\(1000 + index)",
+                title: "直播间标题 \(index)",
+                nick: "主播 \(index)",
+                cover: "",
+                avatar: "",
+                watching: "\(1200 + index)",
+                area: "单机游戏",
+                status: .live
+            )
+        }
+
+        grid.update(
+            rooms: rooms,
+            favoriteIDs: ["bilibili-1000"],
+            showPlatformBadge: false,
+            showLiveStatusBadge: false,
+            isCheckingLiveStatus: false,
+            isActive: true,
+            scrollResetKey: "p-bilibili"
+        )
+        host.layoutSubtreeIfNeeded()
+        grid.collectionViewForTesting.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(grid.collectionViewForTesting.numberOfItems(inSection: 0), 12)
+        let visibleItems = grid.collectionViewForTesting.visibleItems()
+        XCTAssertFalse(visibleItems.isEmpty)
+
+        func collectTrackingAreas(in view: NSView) -> [NSTrackingArea] {
+            view.trackingAreas + view.subviews.flatMap { collectTrackingAreas(in: $0) }
+        }
+
+        var totalActiveAreas = 0
+        for item in visibleItems {
+            let areas = collectTrackingAreas(in: item.view)
+            totalActiveAreas += areas.count
+            for area in areas {
+                XCTAssertTrue(area.options.contains(.mouseEnteredAndExited))
+                XCTAssertFalse(area.options.contains(.mouseMoved))
+            }
+        }
+        XCTAssertGreaterThan(totalActiveAreas, 0)
+
+        grid.update(
+            rooms: rooms,
+            favoriteIDs: ["bilibili-1000"],
+            showPlatformBadge: false,
+            showLiveStatusBadge: false,
+            isCheckingLiveStatus: false,
+            isActive: false,
+            scrollResetKey: "p-bilibili"
+        )
+        XCTAssertTrue(grid.isHidden)
+        for item in grid.collectionViewForTesting.visibleItems() {
+            XCTAssertTrue(collectTrackingAreas(in: item.view).isEmpty)
+        }
+
+        grid.update(
+            rooms: rooms,
+            favoriteIDs: ["bilibili-1000"],
+            showPlatformBadge: false,
+            showLiveStatusBadge: false,
+            isCheckingLiveStatus: false,
+            isActive: true,
+            scrollResetKey: "p-bilibili"
+        )
+        XCTAssertFalse(grid.isHidden)
+        var restoredAreas = 0
+        for item in grid.collectionViewForTesting.visibleItems() {
+            restoredAreas += collectTrackingAreas(in: item.view).count
+        }
+        XCTAssertGreaterThan(restoredAreas, 0)
     }
 }
