@@ -1,0 +1,88 @@
+import AppKit
+import SwiftUI
+
+/// Classic macOS 14 Sonoma / macOS 15 Sequoia & iOS 18 design tokens.
+/// Uses adaptive dynamic system colors and standard NSVisualEffectView vibrancy
+/// (explicitly avoids macOS 26 Tahoe Liquid Glass refraction styling).
+enum AppleTheme {
+    static let canvas = Color(nsColor: .windowBackgroundColor)
+    static let surface = Color(nsColor: .controlBackgroundColor)
+    static let elevatedSurface = Color(nsColor: .underPageBackgroundColor)
+    static let separator = Color(nsColor: .separatorColor)
+    static let hairline = Color.primary.opacity(0.08)
+
+    static let label = Color(nsColor: .labelColor)
+    static let secondaryLabel = Color(nsColor: .secondaryLabelColor)
+    static let tertiaryLabel = Color(nsColor: .tertiaryLabelColor)
+
+    static let chipFill = Color.primary.opacity(0.06)
+    static let chipHover = Color.primary.opacity(0.10)
+    static let chipSelectedFill = Color.primary
+    static let chipSelectedText = Color(nsColor: .windowBackgroundColor)
+
+    static let liveRed = Color(red: 1.00, green: 0.23, blue: 0.19)
+    static let accentBlue = Color(nsColor: .controlAccentColor)
+    static let cardCornerRadius: CGFloat = 10
+    static let controlCornerRadius: CGFloat = 12
+    static let badgeCornerRadius: CGFloat = 5
+}
+
+/// Native AppKit vibrancy wrapper for classic macOS Sequoia frosted panels.
+struct VisualEffectView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+    var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
+    var state: NSVisualEffectView.State = .active
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        view.isEmphasized = false
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+    }
+}
+
+extension LivePlatform {
+    var badgeColor: Color {
+        switch self {
+        case .bilibili: return Color(red: 0.984, green: 0.447, blue: 0.624)
+        case .huya: return Color(red: 1.000, green: 0.549, blue: 0.000)
+        case .douyu: return Color(red: 1.000, green: 0.353, blue: 0.173)
+        case .douyin: return Color(red: 0.145, green: 0.165, blue: 0.212)
+        }
+    }
+
+    var badgeLetter: String {
+        switch self {
+        case .bilibili: return "B"
+        case .huya: return "虎"
+        case .douyu: return "斗"
+        case .douyin: return "抖"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .bilibili: return "B站"
+        case .huya: return "虎牙"
+        case .douyu: return "斗鱼"
+        case .douyin: return "抖音"
+        }
+    }
+
+    var sfSymbol: String {
+        switch self {
+        case .bilibili: return "tv.fill"
+        case .huya: return "flame.fill"
+        case .douyu: return "fish.fill"
+        case .douyin: return "music.note"
+        }
+    }
+}

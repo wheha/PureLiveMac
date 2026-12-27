@@ -143,11 +143,14 @@ final class DouyinSite: LiveSite {
         ]
         let lines = urls.compactMap { url -> PlayLine? in
             guard url.hasPrefix("http") else { return nil }
+            let isHLS = url.lowercased().contains(".m3u8")
+            let label = isHLS ? "HLS 备用" : "FLV · \(selected.name)"
             return PlayLine(
                 url: url,
-                format: url.lowercased().contains(".m3u8") ? .hls : .flv,
+                format: isHLS ? .hls : .flv,
                 codec: nil,
-                headers: playHeaders
+                headers: playHeaders,
+                label: label
             )
         }.sorted { lhs, rhs in
             if lhs.format != rhs.format { return lhs.format == .flv && rhs.format != .flv }
@@ -254,6 +257,29 @@ final class DouyinSite: LiveSite {
             if score > bestScore {
                 bestScore = score
                 best = streams
+            }
+        }
+        if best.isEmpty {
+            let text = html.replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\u0026", with: "&")
+            for key in ["flv_pull_url", "hls_pull_url_map"] {
+                guard let marker = text.range(of: "\"\(key)\":"),
+                      let start = text[marker.upperBound...].firstIndex(of: "{"),
+                      let json = balanced(text, from: start, open: "{", close: "}"),
+                      let data = json.data(using: .utf8),
+                      let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    continue
+                }
+                let field = key == "flv_pull_url" ? "flv" : "hls"
+                for (rawKey, rawURL) in dict {
+                    let url = JSONBox.string(rawURL)
+                    guard url.hasPrefix("http") else { continue }
+                    let normalizedKey = rawKey.lowercased()
+                    var entry = JSONBox.dict(best[normalizedKey])
+                    var main = JSONBox.dict(entry["main"])
+                    main[field] = url
+                    entry["main"] = main
+                    best[normalizedKey] = entry
+                }
             }
         }
         return best

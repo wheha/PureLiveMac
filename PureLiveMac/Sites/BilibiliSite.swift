@@ -213,6 +213,10 @@ final class BilibiliSite: LiveSite {
             let leftHEVC = lhs.codec.lowercased().contains("hevc") || lhs.codec.lowercased().contains("h265")
             let rightHEVC = rhs.codec.lowercased().contains("hevc") || rhs.codec.lowercased().contains("h265")
             if leftHEVC != rightHEVC { return leftHEVC && !rightHEVC }
+            // Prefer official CDN edges over mcdn P2P/relay hosts for lower latency & stalls.
+            let leftMCDN = Self.isMCDN(lhs.url)
+            let rightMCDN = Self.isMCDN(rhs.url)
+            if leftMCDN != rightMCDN { return !leftMCDN && rightMCDN }
             return false
         }
         guard let applied = candidates.first?.qn else {
@@ -223,13 +227,35 @@ final class BilibiliSite: LiveSite {
             "User-Agent": userAgent,
             "Referer": "https://live.bilibili.com/",
         ]
+        var flvCount = 0
+        var hlsCount = 0
         let lines = candidates.compactMap { candidate -> PlayLine? in
             guard candidate.qn == applied, seen.insert(candidate.url).inserted else { return nil }
+            let format = streamFormat(candidate.format, candidate.url)
+            let codecLabel: String
+            let loweredCodec = candidate.codec.lowercased()
+            if loweredCodec.contains("hevc") || loweredCodec.contains("h265") {
+                codecLabel = "HEVC"
+            } else if loweredCodec.contains("av1") || loweredCodec.contains("av01") {
+                codecLabel = "AV1"
+            } else {
+                codecLabel = "AVC"
+            }
+            let label: String
+            if format == .flv {
+                flvCount += 1
+                let prefix = Self.isMCDN(candidate.url) ? "MCDN 备用 \(flvCount)" : "官方线路 \(flvCount)"
+                label = "\(prefix) · \(codecLabel) FLV"
+            } else {
+                hlsCount += 1
+                label = "HLS 备用 \(hlsCount) · \(codecLabel)"
+            }
             return PlayLine(
                 url: candidate.url,
-                format: streamFormat(candidate.format, candidate.url),
+                format: format,
                 codec: candidate.codec.isEmpty ? nil : candidate.codec,
-                headers: playHeaders
+                headers: playHeaders,
+                label: label
             )
         }
         let name = quality.name
@@ -238,6 +264,10 @@ final class BilibiliSite: LiveSite {
             appliedQualityName: applied == requested ? name : bilibiliQualityName(applied),
             lines: lines
         )
+    }
+
+    static func isMCDN(_ url: String) -> Bool {
+        url.lowercased().contains("mcdn")
     }
 
     private func playInfo(roomId: String, qn: String) async throws -> [String: Any] {

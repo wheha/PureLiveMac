@@ -126,11 +126,9 @@ final class DouyuSite: LiveSite {
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
-        let playData = try await requestPlayData(roomId: room.roomId, rate: Int(quality.requestValue) ?? -1, cdn: "")
-        var url = try playURL(from: playData)
-        if url.contains("expire=300") && url.contains("fcdn=ws") {
-            url += "&expire=0"
-        }
+        let requestedRate = Int(quality.requestValue) ?? -1
+        let playData = try await requestPlayData(roomId: room.roomId, rate: requestedRate, cdn: "")
+        let primaryURL = Self.patchDouyuExpiry(try playURL(from: playData))
         let applied = JSONBox.int(playData["rate"])
         let appliedName: String
         if let applied, "\(applied)" != quality.requestValue {
@@ -138,17 +136,107 @@ final class DouyuSite: LiveSite {
         } else {
             appliedName = quality.name
         }
-        let line = PlayLine(
-            url: url,
-            format: url.contains(".m3u8") ? .hls : .flv,
-            codec: nil,
-            headers: [
-                "User-Agent": userAgent,
-                "Referer": "https://www.douyu.com/\(room.roomId)",
-                "Origin": "https://www.douyu.com",
-            ]
-        )
-        return PlayResolution(quality: quality, appliedQualityName: appliedName, lines: [line])
+        let playHeaders = [
+            "User-Agent": userAgent,
+            "Referer": "https://www.douyu.com/\(room.roomId)",
+            "Origin": "https://www.douyu.com",
+        ]
+        let primaryCDN = JSONBox.string(playData["rtmp_cdn"])
+        let cdns = Self.parseCDNs(from: playData)
+        let primaryLabel = Self.cdnDisplayName(code: primaryCDN, in: cdns, index: 1, url: primaryURL)
+        var lines = [
+            PlayLine(
+                url: primaryURL,
+                format: primaryURL.lowercased().contains(".m3u8") ? .hls : .flv,
+                codec: nil,
+                headers: playHeaders,
+                label: primaryLabel,
+                leaseDuration: Self.leaseDuration(for: primaryURL)
+            )
+        ]
+
+        // Resolve up to 3 backup CDNs concurrently, keeping only those matching
+        // the exact acknowledged rate cohort so 原画 is never silently downgraded.
+        let backupCDNs = cdns.filter { $0.code != primaryCDN }.prefix(3)
+        if !backupCDNs.isEmpty {
+            let targetRate = applied ?? requestedRate
+            let roomId = room.roomId
+            let extras = await withTaskGroup(of: (Int, PlayLine?).self) { group in
+                for (offset, entry) in backupCDNs.enumerated() {
+                    group.addTask { [weak self] in
+                        guard let self else { return (offset, nil) }
+                        guard let data = try? await self.requestPlayData(roomId: roomId, rate: targetRate, cdn: entry.code),
+                              let rawURL = try? self.playURL(from: data) else {
+                            return (offset, nil)
+                        }
+                        if let applied, let extraRate = JSONBox.int(data["rate"]), extraRate != applied {
+                            return (offset, nil)
+                        }
+                        let url = Self.patchDouyuExpiry(rawURL)
+                        let line = PlayLine(
+                            url: url,
+                            format: url.lowercased().contains(".m3u8") ? .hls : .flv,
+                            codec: nil,
+                            headers: playHeaders,
+                            label: Self.cdnDisplayName(code: entry.code, in: cdns, index: offset + 2, url: url),
+                            leaseDuration: Self.leaseDuration(for: url)
+                        )
+                        return (offset, line)
+                    }
+                }
+                var collected: [(Int, PlayLine)] = []
+                for await (offset, line) in group {
+                    if let line { collected.append((offset, line)) }
+                }
+                return collected.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            var seen = Set(lines.map(\.url))
+            for line in extras where seen.insert(line.url).inserted {
+                lines.append(line)
+            }
+        }
+
+        return PlayResolution(quality: quality, appliedQualityName: appliedName, lines: lines)
+    }
+
+    static func patchDouyuExpiry(_ url: String) -> String {
+        if url.contains("expire=300") && url.contains("fcdn=ws") && !url.contains("expire=0") {
+            return url + "&expire=0"
+        }
+        return url
+    }
+
+    static func leaseDuration(for url: String) -> TimeInterval? {
+        guard let components = URLComponents(string: url),
+              let items = components.queryItems else {
+            return nil
+        }
+        // Check original non-zero expire value first (before any &expire=0 patch).
+        let expires = items.filter { $0.name.lowercased() == "expire" }.compactMap { Int($0.value ?? "") }
+        guard let positiveExpire = expires.first(where: { $0 >= 60 }) else {
+            return nil
+        }
+        let renewSeconds = max(positiveExpire - 45, (positiveExpire * 3) / 4)
+        return TimeInterval(renewSeconds)
+    }
+
+    static func parseCDNs(from playData: [String: Any]) -> [(code: String, name: String)] {
+        var seen = Set<String>()
+        return JSONBox.array(playData["cdnsWithName"]).compactMap { item in
+            let row = JSONBox.dict(item)
+            let code = JSONBox.string(row["cdn"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !code.isEmpty, seen.insert(code).inserted else { return nil }
+            let name = JSONBox.string(row["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (code: code, name: name.isEmpty ? code : name)
+        }
+    }
+
+    private static func cdnDisplayName(code: String, in cdns: [(code: String, name: String)], index: Int, url: String) -> String {
+        let format = url.lowercased().contains(".m3u8") ? "HLS" : "FLV"
+        if let found = cdns.first(where: { $0.code == code }) {
+            return "\(found.name) · \(format)"
+        }
+        return "线路 \(index) · \(format)"
     }
 
     private func requestPlayData(roomId: String, rate: Int, cdn: String) async throws -> [String: Any] {

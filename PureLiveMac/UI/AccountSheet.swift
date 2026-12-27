@@ -10,97 +10,148 @@ struct AccountSheet: View {
     @State private var qrTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 0) {
             HStack {
-                Text("平台账号").font(.title2.weight(.semibold))
+                Text("平台账号")
+                    .font(.title3.weight(.semibold))
                 Spacer()
-                Button("关闭") { dismiss() }
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
             }
-            Text("登录后取流会带上该平台会话，并选择这个账号实际能拿到的最高画质。未登录仍可按原来的可用画质播放。")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
 
-            Picker("平台", selection: $platform) {
-                ForEach(LivePlatform.allCases) { item in
-                    Text(item.title).tag(item)
+            Form {
+                Section {
+                    Picker("平台", selection: $platform) {
+                        ForEach(LivePlatform.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text("登录后取流会携带该平台会话 Cookie（安全存储于 macOS 钥匙串），自动解锁并选用账号最高可用画质。未登录仍可正常观看可用画质。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Section("当前状态") {
+                    HStack(spacing: 10) {
+                        Text(platform.badgeLetter)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(platform.badgeColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                        if let account = accounts.account(for: platform), account.isLoggedIn {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("已登录")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text(account.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("未登录")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("使用游客可用画质")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .padding(.vertical, 2)
+
+                    if platform == .bilibili, !accounts.isLoggedIn(.bilibili) {
+                        bilibiliQR
+                    }
+
+                    HStack(spacing: 10) {
+                        if accounts.isLoggedIn(platform) {
+                            Button("退出登录", role: .destructive) {
+                                accounts.logout(platform)
+                            }
+                        } else {
+                            Button(platform == .bilibili ? "改用网页登录" : "打开网页登录") {
+                                showWebLogin = true
+                            }
+                            if platform == .bilibili {
+                                Button("刷新二维码") { startQR() }
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 2)
                 }
             }
-            .pickerStyle(.segmented)
-
-            accountStatus
-
-            if platform == .bilibili, !accounts.isLoggedIn(.bilibili) {
-                bilibiliQR
-            }
-
-            HStack {
-                if accounts.isLoggedIn(platform) {
-                    Button("退出登录") {
-                        accounts.logout(platform)
-                    }
-                } else {
-                    Button(platform == .bilibili ? "改用网页登录" : "打开登录页") {
-                        showWebLogin = true
-                    }
-                    if platform == .bilibili {
-                        Button("刷新二维码") { startQR() }
-                    }
-                }
-                Spacer()
-            }
-            Spacer()
+            .formStyle(.grouped)
         }
-        .padding(20)
-        .frame(minWidth: 560, minHeight: 520)
+        .frame(width: 520, height: platform == .bilibili && !accounts.isLoggedIn(.bilibili) ? 560 : 340)
+        .animation(.snappy(duration: 0.22), value: platform)
         .sheet(isPresented: $showWebLogin) {
             webLogin
         }
-        .onAppear { if platform == .bilibili { startQR() } }
+        .onAppear {
+            if platform == .bilibili, !accounts.isLoggedIn(.bilibili) {
+                startQR()
+            }
+        }
         .onChange(of: platform) { _, newValue in
             qrTask?.cancel()
-            if newValue == .bilibili, !accounts.isLoggedIn(.bilibili) { startQR() }
+            if newValue == .bilibili, !accounts.isLoggedIn(.bilibili) {
+                startQR()
+            }
         }
         .onDisappear { qrTask?.cancel() }
     }
 
-    private var accountStatus: some View {
-        HStack {
-            if let account = accounts.account(for: platform), account.isLoggedIn {
-                Label("已登录 \(account.displayName)", systemImage: "person.crop.circle.fill")
-            } else {
-                Label("未登录", systemImage: "person.crop.circle")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-    }
-
     private var bilibiliQR: some View {
         VStack(spacing: 10) {
-            if let qrImage {
-                Image(nsImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 196, height: 196)
-            } else {
-                ProgressView().frame(width: 196, height: 196)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 204, height: 204)
+                    .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                if let qrImage {
+                    Image(nsImage: qrImage)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 184, height: 184)
+                } else {
+                    ProgressView()
+                }
             }
-            Text(qrStatus).foregroundStyle(.secondary)
-            Text("使用哔哩哔哩 App 扫码并确认。不会在应用内收集账号密码。")
+            Text(qrStatus)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary)
+            Text("请使用哔哩哔哩 App 扫码确认，应用不会收集账号密码。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
     }
 
     private var webLogin: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("登录\(platform.title)").font(.headline)
+                Text("登录\(platform.title)")
+                    .font(.headline)
                 Spacer()
                 Button("完成") { showWebLogin = false }
+                    .keyboardShortcut(.defaultAction)
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            Divider()
             LoginWebView(url: PlatformLoginPage.url(for: platform)) { cookies in
                 let header = PlatformLoginPage.cookieHeader(platform: platform, cookies: cookies)
                 if CookieSupport.looksLoggedIn(platform, cookie: header) {
@@ -109,7 +160,7 @@ struct AccountSheet: View {
                 }
             }
         }
-        .frame(minWidth: 880, minHeight: 640)
+        .frame(minWidth: 860, minHeight: 620)
     }
 
     private func startQR() {

@@ -1,10 +1,11 @@
+import AppKit
 import SwiftUI
 
-enum BrowseSection: Hashable {
-    case home
-    case live
+enum SidebarDestination: Hashable {
+    case platform(LivePlatform)
     case favorites
     case history
+    case room(String)
 }
 
 enum CategoryChip: Hashable, Identifiable {
@@ -29,45 +30,96 @@ enum CategoryChip: Hashable, Identifiable {
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var accounts: AccountStore
-    @State private var rail: RailItem = .home
+    @EnvironmentObject private var preferences: AppPreferences
+
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var activeSection: SidebarDestination = .platform(.bilibili)
     @State private var platform: LivePlatform = .bilibili
     @State private var chip: CategoryChip = .recommend
+    @State private var selectedArea: LiveArea?
     @State private var categories: [LivePlatform: [LiveCategory]] = [:]
     @State private var rooms: [LiveRoom] = []
     @State private var searchText = ""
     @State private var searching = false
     @State private var loading = false
     @State private var errorText: String?
+
     @State private var openedRooms: [LiveRoom] = []
     @State private var selectedRoomID: String?
-    @State private var showSidebar = true
+    @State private var hoveringTabID: String?
+
     @State private var showAccounts = false
-    @State private var forcedTooltip: RailItem?
+    @State private var showSettings = false
+
+    private var watching: Bool { selectedRoomID != nil }
+
+    private var activeRoom: LiveRoom? {
+        guard let selectedRoomID else { return nil }
+        return openedRooms.first(where: { $0.id == selectedRoomID })
+    }
+
+    private var preferredScheme: ColorScheme? {
+        switch preferences.appearanceMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    private var sidebarSelection: Binding<SidebarDestination?> {
+        Binding(
+            get: {
+                if let selectedRoomID {
+                    return .room(selectedRoomID)
+                }
+                return activeSection
+            },
+            set: { newValue in
+                guard let newValue else { return }
+                switch newValue {
+                case .platform(let p):
+                    selectPlatform(p)
+                case .favorites:
+                    selectCollection(.favorites)
+                case .history:
+                    selectCollection(.history)
+                case .room(let roomID):
+                    selectedRoomID = roomID
+                }
+            }
+        )
+    }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            HStack(spacing: 0) {
-                IconRail(selection: rail, forcedTooltip: forcedTooltip) { item in
-                    selectRail(item)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 204, ideal: 224, max: 268)
+        } detail: {
+            detailStage
+                .background(AppleTheme.canvas)
+                .toolbar {
+                    toolbarContent
                 }
-                .zIndex(40)
-                if showSidebar || watching {
-                    roomSidebar
-                        .zIndex(1)
-                }
-                content
-                    .padding(.top, 44)
-            }
-            topBar
-                .zIndex(10)
         }
-        .background(WhiteTheme.canvas)
-        .background(WindowChromeInstaller())
-        .ignoresSafeArea(.container, edges: .top)
-        .preferredColorScheme(.light)
+        .searchable(text: $searchText, placement: .toolbar, prompt: "搜索直播间、主播或分区")
+        .onSubmit(of: .search) {
+            Task { await search() }
+        }
+        .onChange(of: searchText) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, searching {
+                searching = false
+                Task { await reload() }
+            }
+        }
+        .background(WindowChromeInstaller(appearanceMode: preferences.appearanceMode))
+        .preferredColorScheme(preferredScheme)
         .sheet(isPresented: $showAccounts) {
             AccountSheet()
                 .environmentObject(accounts)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsSheet(showsDoneButton: true)
+                .environmentObject(preferences)
         }
         .task { await loadCategories() }
         .task(id: reloadKey) { await reload() }
@@ -75,12 +127,166 @@ struct RootView: View {
     }
 
     private var reloadKey: String {
-        "\(rail.rawValue)-\(platform.rawValue)-\(chip.id)-\(searching)"
+        "\(activeSectionHash)-\(platform.rawValue)-\(chip.id)-\(selectedArea?.id ?? "all")-\(searching)"
     }
 
-    private var watching: Bool { selectedRoomID != nil }
+    private var activeSectionHash: String {
+        switch activeSection {
+        case .platform(let p): return "p-\(p.rawValue)"
+        case .favorites: return "favorites"
+        case .history: return "history"
+        case .room(let id): return "room-\(id)"
+        }
+    }
 
-    private var content: some View {
+    // MARK: - Sidebar (macOS Sequoia Vibrancy)
+
+    private var sidebar: some View {
+        List(selection: sidebarSelection) {
+            Section("平台发现") {
+                ForEach(LivePlatform.sidebarOrder) { item in
+                    HStack(spacing: 9) {
+                        Text(item.badgeLetter)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(item.badgeColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        if accounts.isLoggedIn(item) {
+                            Circle()
+                                .fill(Color.green.opacity(0.85))
+                                .frame(width: 6, height: 6)
+                                .help("已登录")
+                        }
+                    }
+                    .padding(.vertical, 1.5)
+                    .tag(SidebarDestination.platform(item))
+                }
+            }
+
+            Section("我的") {
+                HStack(spacing: 9) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(AppleTheme.liveRed)
+                        .frame(width: 20)
+                    Text("关注")
+                        .font(.system(size: 13))
+                    Spacer()
+                    if !library.favorites.isEmpty {
+                        Text("\(library.favorites.count)")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 1.5)
+                .tag(SidebarDestination.favorites)
+
+                HStack(spacing: 9) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
+                    Text("观看历史")
+                        .font(.system(size: 13))
+                    Spacer()
+                    if !library.history.isEmpty {
+                        Text("\(library.history.count)")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 1.5)
+                .tag(SidebarDestination.history)
+            }
+
+            if !openedRooms.isEmpty {
+                Section("正在打开") {
+                    ForEach(openedRooms) { room in
+                        openRoomSidebarRow(room)
+                            .tag(SidebarDestination.room(room.id))
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                Button {
+                    showAccounts = true
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: loggedInCount > 0 ? "person.crop.circle.fill" : "person.crop.circle")
+                            .font(.system(size: 18))
+                            .foregroundStyle(loggedInCount > 0 ? AppleTheme.accentBlue : .secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(loggedInCount > 0 ? "已登录 \(loggedInCount) 个平台" : "登录平台账号")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(AppleTheme.label)
+                            Text(loggedInCount > 0 ? "点击管理会话与画质" : "解锁原画 / 4K 高清")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(AppleTheme.secondaryLabel)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(AppleTheme.tertiaryLabel)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func openRoomSidebarRow(_ room: LiveRoom) -> some View {
+        let isCurrent = selectedRoomID == room.id
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(isCurrent ? AppleTheme.liveRed : Color.secondary.opacity(0.45))
+                .frame(width: 6.5, height: 6.5)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(room.nick.isEmpty ? room.title : room.nick)
+                    .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
+                    .lineLimit(1)
+                Text(room.title)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if hoveringTabID == room.id || isCurrent {
+                Button {
+                    closeTab(room)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("关闭标签")
+            }
+        }
+        .padding(.vertical, 1.5)
+        .onHover { hovering in
+            if hovering {
+                hoveringTabID = room.id
+            } else if hoveringTabID == room.id {
+                hoveringTabID = nil
+            }
+        }
+    }
+
+    // MARK: - Detail Stage
+
+    private var detailStage: some View {
         ZStack {
             browseContent
                 .opacity(watching ? 0 : 1)
@@ -99,211 +305,145 @@ struct RootView: View {
                 )
                 .environmentObject(library)
                 .environmentObject(accounts)
+                .environmentObject(preferences)
                 .opacity(selectedRoomID == room.id ? 1 : 0)
                 .allowsHitTesting(selectedRoomID == room.id)
             }
         }
+        .animation(.easeInOut(duration: 0.16), value: selectedRoomID)
     }
 
-    private var topBar: some View {
-        HStack(spacing: 14) {
-            Color.clear.frame(width: 68, height: 28)
-            if watching {
-                Button {
-                    returnToBrowse()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.left")
-                        Text("返回选台")
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(WhiteTheme.text)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(WhiteTheme.chip)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    showSidebar.toggle()
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(WhiteTheme.text)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .help("侧栏")
+    // MARK: - Toolbar
 
-                platformTabs
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            if let activeRoom {
+                HStack(spacing: 10) {
+                    Button {
+                        returnToBrowse()
+                    } label: {
+                        Label("返回", systemImage: "chevron.left")
+                    }
+                    .help("返回浏览 (Esc)")
+
+                    Divider()
+                        .frame(height: 16)
+
+                    Text(activeRoom.nick.isEmpty ? activeRoom.title : activeRoom.nick)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(activeRoom.platform.shortTitle)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(activeRoom.platform.badgeColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+            } else {
+                Text(sectionTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AppleTheme.label)
+            }
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            if !watching {
+                Button {
+                    Task {
+                        if searching {
+                            await search()
+                        } else {
+                            await reload()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .help("刷新列表 (⌘R)")
+                .disabled(loading)
             }
 
-            Spacer()
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .help("设置 (⌘,)")
 
             Button {
                 showAccounts = true
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle")
-                    Text(accountSummary)
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(WhiteTheme.loginText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(WhiteTheme.loginFill)
-                .clipShape(Capsule())
+                Image(systemName: loggedInCount > 0 ? "person.crop.circle.fill" : "person.crop.circle")
             }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 16)
-        .frame(height: 36)
-        .background(Color.clear)
-        .background(WindowDragRegion())
-    }
-
-    private var accountSummary: String {
-        let loggedIn = LivePlatform.allCases.filter { accounts.isLoggedIn($0) }.count
-        return loggedIn == 0 ? "登录" : "已登录 \(loggedIn)"
-    }
-
-    private var platformTabs: some View {
-        HStack(spacing: 6) {
-            ForEach(LivePlatform.sidebarOrder) { item in
-                Button {
-                    selectPlatform(item)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(item.badgeLetter)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 18, height: 18)
-                            .background(item.badgeColor)
-                            .clipShape(Circle())
-                        Text(item.title)
-                            .font(.system(size: 12, weight: platform == item ? .semibold : .regular))
-                            .foregroundStyle(platform == item ? Color.white : WhiteTheme.text)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(platform == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+            .help(loggedInCount > 0 ? "已登录 \(loggedInCount) 个平台" : "登录平台账号")
         }
     }
 
-    private var roomSidebar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            searchField
-                .padding(.horizontal, 12)
-                .padding(.top, 44)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    if openedRooms.isEmpty {
-                        Text("打开的直播间会出现在这里")
-                            .font(.system(size: 12))
-                            .foregroundStyle(WhiteTheme.muted)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 4)
-                    }
-                    ForEach(openedRooms) { room in
-                        roomTab(room)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 16)
-            }
-        }
-        .frame(width: 196)
-        .background(WhiteTheme.sidebar)
-    }
-
-    private func roomTab(_ room: LiveRoom) -> some View {
-        let selected = selectedRoomID == room.id
-        return HStack(spacing: 8) {
-            Button {
-                selectRoom(room)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(room.nick.isEmpty ? room.title : room.nick)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Color.white : WhiteTheme.text)
-                        .lineLimit(1)
-                    Text(room.title)
-                        .font(.system(size: 11))
-                        .foregroundStyle(selected ? Color.white.opacity(0.78) : WhiteTheme.muted)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                closeTab(room)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white.opacity(0.86) : WhiteTheme.secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .help("关闭")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(selected ? WhiteTheme.chipSelected : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture { selectRoom(room) }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            TextField("搜索直播间或主播", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .onSubmit { Task { await search() } }
-            Button {
-                Task { await search() }
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(WhiteTheme.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(WhiteTheme.canvas)
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WhiteTheme.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
+    // MARK: - Browse Stage
 
     private var browseContent: some View {
         VStack(spacing: 0) {
             if showsChips {
-                chipRow
+                VStack(spacing: 0) {
+                    chipRow
+                    if let subAreas = activeSubAreas, subAreas.count > 1 {
+                        subAreaRow(subAreas)
+                    }
+                    Divider()
+                }
+                .background(AppleTheme.canvas)
             }
+
             if loading && rooms.isEmpty {
-                ProgressView("正在加载")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("正在加载直播间…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(AppleTheme.secondaryLabel)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let errorText, rooms.isEmpty {
-                Text(errorText)
-                    .foregroundStyle(WhiteTheme.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(errorText)
+                } actions: {
+                    Button("重试") {
+                        Task {
+                            if searching {
+                                await search()
+                            } else {
+                                await reload()
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rooms.isEmpty {
-                Text(emptyText)
-                    .foregroundStyle(WhiteTheme.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    emptyTitle,
+                    systemImage: emptyIcon,
+                    description: Text(emptyDescription)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 236), spacing: 18)], spacing: 24) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 252, maximum: 330), spacing: 18)],
+                        spacing: 22
+                    ) {
                         ForEach(rooms) { room in
-                            RoomCard(room: room, favorite: library.isFavorite(room)) {
+                            RoomCard(
+                                room: room,
+                                favorite: library.isFavorite(room),
+                                showPlatformBadge: showsPlatformBadgeOnCards
+                            ) {
                                 open(room)
                             } onFavorite: {
                                 library.toggleFavorite(room)
@@ -311,74 +451,175 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 22)
-                    .padding(.top, 4)
+                    .padding(.top, 18)
                     .padding(.bottom, 28)
+                }
+                .refreshable {
+                    if searching {
+                        await search()
+                    } else {
+                        await reload()
+                    }
                 }
             }
         }
-        .background(WhiteTheme.canvas)
+        .background(AppleTheme.canvas)
     }
 
     private var chipRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 ForEach(chips) { item in
+                    let isSelected = chip == item
                     Button {
-                        chip = item
-                        searching = false
+                        withAnimation(.snappy(duration: 0.18)) {
+                            chip = item
+                            selectedArea = nil
+                            searching = false
+                        }
                     } label: {
                         Text(item.title)
-                            .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
-                            .foregroundStyle(chip == item ? Color.white : WhiteTheme.text)
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? AppleTheme.chipSelectedText : AppleTheme.label)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(chip == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
+                            .padding(.vertical, 5.5)
+                            .background(isSelected ? AppleTheme.chipSelectedFill : AppleTheme.chipFill)
                             .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 22)
-            .padding(.top, 2)
-            .padding(.bottom, 16)
+            .padding(.top, 10)
+            .padding(.bottom, activeSubAreas != nil ? 6 : 10)
         }
     }
 
+    private func subAreaRow(_ areas: [LiveArea]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                subAreaChip(title: "全部", selected: selectedArea == nil) {
+                    selectedArea = nil
+                }
+                ForEach(areas.prefix(24)) { area in
+                    subAreaChip(title: area.areaName, selected: selectedArea?.id == area.id) {
+                        selectedArea = area
+                    }
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func subAreaChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.16)) {
+                action()
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? AppleTheme.accentBlue : AppleTheme.secondaryLabel)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3.5)
+                .background(selected ? AppleTheme.accentBlue.opacity(0.14) : Color.clear)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(selected ? AppleTheme.accentBlue.opacity(0.3) : AppleTheme.hairline, lineWidth: 0.5)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Helpers
+
+    private var loggedInCount: Int {
+        LivePlatform.allCases.filter { accounts.isLoggedIn($0) }.count
+    }
+
     private var showsChips: Bool {
-        !searching && (rail == .home || rail == .live)
+        if searching { return false }
+        if case .platform = activeSection { return true }
+        return false
+    }
+
+    private var showsPlatformBadgeOnCards: Bool {
+        if searching { return true }
+        switch activeSection {
+        case .favorites, .history: return true
+        default: return false
+        }
+    }
+
+    private var activeSubAreas: [LiveArea]? {
+        guard case .category(let category) = chip, category.children.count > 1 else {
+            return nil
+        }
+        return category.children
+    }
+
+    private var sectionTitle: String {
+        if searching {
+            return "搜索：\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))"
+        }
+        switch activeSection {
+        case .platform(let p): return p.title
+        case .favorites: return "我的关注"
+        case .history: return "观看历史"
+        case .room: return "直播播放"
+        }
     }
 
     private var chips: [CategoryChip] {
         [.recommend] + (categories[platform] ?? []).map { .category($0) }
     }
 
-    private var emptyText: String {
-        switch rail {
-        case .favorites: return "还没有关注。在推荐或分区里点心形即可关注。"
-        case .history: return "还没有观看历史。"
-        default: return searching ? "没有搜到直播间" : "这一栏暂时没有直播间"
+    private var emptyTitle: String {
+        if searching { return "没有找到直播间" }
+        switch activeSection {
+        case .favorites: return "暂无关注主播"
+        case .history: return "暂无观看历史"
+        default: return "暂时没有直播"
         }
     }
+
+    private var emptyIcon: String {
+        if searching { return "magnifyingglass" }
+        switch activeSection {
+        case .favorites: return "heart"
+        case .history: return "clock"
+        default: return "tv"
+        }
+    }
+
+    private var emptyDescription: String {
+        if searching { return "试试搜索主播名、房间号或游戏分区。" }
+        switch activeSection {
+        case .favorites: return "在推荐或分区里悬停封面并点击心形即可关注。"
+        case .history: return "观看过的直播间会自动记录在这里。"
+        default: return "换个分区或稍后刷新重试。"
+        }
+    }
+
+    // MARK: - Navigation Actions
 
     private func selectPlatform(_ item: LivePlatform) {
         platform = item
+        activeSection = .platform(item)
         chip = .recommend
+        selectedArea = nil
         searching = false
         searchText = ""
         selectedRoomID = nil
-        if rail == .favorites || rail == .history {
-            rail = .home
-        }
     }
 
-    private func selectRail(_ item: RailItem) {
-        selectedRoomID = nil
-        rail = item
+    private func selectCollection(_ target: SidebarDestination) {
+        activeSection = target
         searching = false
         searchText = ""
-        if item == .home || item == .live {
-            chip = .recommend
-        }
+        selectedRoomID = nil
     }
 
     private func open(_ room: LiveRoom) {
@@ -387,10 +628,6 @@ struct RootView: View {
         }
         selectedRoomID = room.id
         library.remember(room)
-    }
-
-    private func selectRoom(_ room: LiveRoom) {
-        selectedRoomID = room.id
     }
 
     private func closeTab(_ room: LiveRoom) {
@@ -404,9 +641,19 @@ struct RootView: View {
         selectedRoomID = nil
     }
 
+    // MARK: - Data Loading
+
     private func loadCategories() async {
-        for item in LivePlatform.allCases {
-            categories[item] = (try? await SiteRegistry.site(for: item).categories()) ?? []
+        await withTaskGroup(of: (LivePlatform, [LiveCategory]).self) { group in
+            for item in LivePlatform.allCases {
+                group.addTask {
+                    let list = (try? await SiteRegistry.site(for: item).categories()) ?? []
+                    return (item, list)
+                }
+            }
+            for await (item, list) in group {
+                categories[item] = list
+            }
         }
     }
 
@@ -416,12 +663,12 @@ struct RootView: View {
         errorText = nil
         defer { loading = false }
         do {
-            switch rail {
+            switch activeSection {
             case .favorites:
                 rooms = library.favorites
             case .history:
                 rooms = library.history
-            case .home, .live:
+            case .platform, .room:
                 rooms = try await loadBrowseRooms()
             }
         } catch {
@@ -436,6 +683,9 @@ struct RootView: View {
         case .recommend:
             return try await site.recommend(page: 1)
         case .category(let category):
+            if let selectedArea {
+                return try await site.rooms(in: selectedArea, page: 1)
+            }
             if category.children.isEmpty {
                 return try await site.recommend(page: 1)
             }
@@ -467,14 +717,22 @@ struct RootView: View {
         loading = true
         errorText = nil
         defer { loading = false }
-        var found: [LiveRoom] = []
-        for item in LivePlatform.allCases {
-            if let items = try? await SiteRegistry.site(for: item).search(keyword, page: 1) {
-                found.append(contentsOf: items)
+        let results = await withTaskGroup(of: [LiveRoom].self) { group in
+            for item in LivePlatform.allCases {
+                group.addTask {
+                    (try? await SiteRegistry.site(for: item).search(keyword, page: 1)) ?? []
+                }
             }
+            var all: [LiveRoom] = []
+            for await batch in group {
+                all.append(contentsOf: batch)
+            }
+            return all
         }
-        rooms = found
-        if found.isEmpty { errorText = "没有搜到直播间" }
+        rooms = results
+        if results.isEmpty {
+            errorText = "没有搜到与「\(keyword)」相关的直播间"
+        }
     }
 
     private func runScreenshotDemoIfNeeded() async {
@@ -483,34 +741,14 @@ struct RootView: View {
             if rooms.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let liveRooms = rooms.filter(\.isLive)
-        let first = liveRooms.first ?? rooms.first
-        let second = liveRooms.dropFirst().first ?? rooms.dropFirst().first
-        if let first {
-            open(first)
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            returnToBrowse()
-        }
-        if let second {
-            open(second)
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            returnToBrowse()
-        }
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
         ScreenshotDemo.capture(named: "01-browse.png")
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        forcedTooltip = .favorites
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        ScreenshotDemo.capture(named: "03-hover-tooltip.png")
-        forcedTooltip = nil
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        if let first {
-            selectRoom(first)
+        if let first = rooms.first(where: \.isLive) ?? rooms.first {
+            open(first)
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            ScreenshotDemo.capture(named: "02-watch.png")
         }
-        try? await Task.sleep(nanoseconds: 14_000_000_000)
-        ScreenshotDemo.capture(named: "02-watch.png")
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        try? await Task.sleep(nanoseconds: 500_000_000)
         NSApp.terminate(nil)
     }
 }

@@ -6,6 +6,7 @@ final class HuyaSite: LiveSite {
     private let mobileUA = "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36 Edg/117.0.0.0"
     private let pageUA = "HYSDK(Windows,30000002)_APP(pc_exe&7100004&official)_SDK(trans&2.40.0.6448)"
     private var viewerUID: Int?
+    private let signatureLock = NSLock()
     private var lastSignatureMillis = 0
     private var roomCache: [String: HuyaRoomSnapshot] = [:]
 
@@ -92,7 +93,6 @@ final class HuyaSite: LiveSite {
         let snapshot = try await loadSnapshot(room.roomId, force: true)
         let bitRate = Int(quality.requestValue) ?? 0
         let uid = try await anonymousUID()
-        var lines: [PlayLine] = []
         // Source quality is bitRate 0. Keep FLV and HLS of that same tier.
         // FLV is listed first because that is the line Pure Live uses for the
         // highest picture; HLS is the fallback of the same quality, not a lower one.
@@ -100,27 +100,59 @@ final class HuyaSite: LiveSite {
             if lhs.isFLV != rhs.isFLV { return lhs.isFLV && !rhs.isFLV }
             return lhs.streamName < rhs.streamName
         }
-        for line in ordered {
-            do {
-                let url = try signedURL(line: line, bitRate: bitRate, uid: uid)
-                lines.append(
-                    PlayLine(
+        let headers = [
+            "User-Agent": mobileUA,
+            "Referer": "https://www.huya.com/",
+            "Origin": "https://www.huya.com",
+        ]
+        var lines: [PlayLine] = []
+        // Sign each line while keeping server priority order; isolate single-line failures.
+        let results = await withTaskGroup(of: (Int, PlayLine?).self) { group in
+            for (index, line) in ordered.enumerated() {
+                group.addTask { [weak self] in
+                    guard let self else { return (index, nil) }
+                    guard let url = try? self.signedURL(line: line, bitRate: bitRate, uid: uid) else {
+                        return (index, nil)
+                    }
+                    let cdnName = Self.friendlyCDNName(line.cdnType)
+                    let formatLabel = line.isFLV ? "FLV" : "HLS"
+                    let playLine = PlayLine(
                         url: url,
                         format: line.isFLV ? .flv : .hls,
                         codec: "avc",
-                        headers: [
-                            "User-Agent": mobileUA,
-                            "Referer": "https://www.huya.com/",
-                            "Origin": "https://www.huya.com",
-                        ]
+                        headers: headers,
+                        label: "\(cdnName) · \(formatLabel)",
+                        leaseDuration: line.isFLV ? 105 : nil
                     )
-                )
-            } catch {
-                continue
+                    return (index, playLine)
+                }
             }
+            var collected: [(Int, PlayLine)] = []
+            for await (index, line) in group {
+                if let line { collected.append((index, line)) }
+            }
+            return collected.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        var seen = Set<String>()
+        for line in results where seen.insert(line.url).inserted {
+            lines.append(line)
         }
         guard !lines.isEmpty else { throw SiteError.message("虎牙没有返回可播放地址") }
         return PlayResolution(quality: quality, appliedQualityName: quality.name, lines: lines)
+    }
+
+    private static func friendlyCDNName(_ cdnType: String) -> String {
+        switch cdnType.uppercased() {
+        case "AL": return "阿里线路"
+        case "TX": return "腾讯线路"
+        case "HW": return "华为线路"
+        case "HS": return "火山线路"
+        case "WS": return "网宿线路"
+        case "BD": return "百度线路"
+        case "HY": return "虎牙线路"
+        default:
+            return cdnType.isEmpty ? "虎牙线路" : "\(cdnType) 线路"
+        }
     }
 
     private func liveList(gameId: String?, page: Int) async throws -> [LiveRoom] {
@@ -176,13 +208,14 @@ final class HuyaSite: LiveSite {
                 let row = JSONBox.dict(item)
                 presenter = JSONBox.int(row["lChannelId"]) ?? presenter
                 let streamName = JSONBox.string(row["sStreamName"])
+                let cdnType = JSONBox.string(row["sCdnType"])
                 let flv = JSONBox.string(row["sFlvUrl"])
                 let hls = JSONBox.string(row["sHlsUrl"])
                 if !flv.isEmpty {
-                    lines.append(HuyaLine(base: secure(flv), streamName: streamName, antiCode: JSONBox.string(row["sFlvAntiCode"]), isFLV: true, presenterUID: presenter))
+                    lines.append(HuyaLine(base: secure(flv), streamName: streamName, antiCode: JSONBox.string(row["sFlvAntiCode"]), isFLV: true, presenterUID: presenter, cdnType: cdnType))
                 }
                 if !hls.isEmpty {
-                    lines.append(HuyaLine(base: secure(hls), streamName: streamName, antiCode: JSONBox.string(row["sHlsAntiCode"]), isFLV: false, presenterUID: presenter))
+                    lines.append(HuyaLine(base: secure(hls), streamName: streamName, antiCode: JSONBox.string(row["sHlsAntiCode"]), isFLV: false, presenterUID: presenter, cdnType: cdnType))
                 }
             }
         }
@@ -227,8 +260,10 @@ final class HuyaSite: LiveSite {
         let ctype = original["ctype"]?.isEmpty == false ? original["ctype"]! : "huya_webh5"
         let platformId = original["t"]?.isEmpty == false ? original["t"]! : "100"
         let now = Int(Date().timeIntervalSince1970 * 1000)
+        signatureLock.lock()
         let currentMillis = max(now, lastSignatureMillis + 1)
         lastSignatureMillis = currentMillis
+        signatureLock.unlock()
         guard let wsTimeRaw = original["wsTime"], Int(wsTimeRaw, radix: 16) != nil else {
             throw SiteError.message("虎牙防盗链缺少时间")
         }
@@ -361,6 +396,7 @@ private struct HuyaLine {
     var antiCode: String
     var isFLV: Bool
     var presenterUID: Int
+    var cdnType: String
 }
 
 private struct HuyaRoomSnapshot {
