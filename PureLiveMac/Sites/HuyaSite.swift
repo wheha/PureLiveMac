@@ -6,6 +6,8 @@ final class HuyaSite: LiveSite {
     private let mobileUA = "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36 Edg/117.0.0.0"
     private let pageUA = "HYSDK(Windows,30000002)_APP(pc_exe&7100004&official)_SDK(trans&2.40.0.6448)"
     private var viewerUID: Int?
+    private let signatureLock = NSLock()
+    private let cacheLock = NSLock()
     private var lastSignatureMillis = 0
     private var roomCache: [String: HuyaRoomSnapshot] = [:]
 
@@ -73,7 +75,7 @@ final class HuyaSite: LiveSite {
     }
 
     func detail(for room: LiveRoom) async throws -> LiveRoom {
-        let snapshot = try await loadSnapshot(room.roomId)
+        let snapshot = try await loadSnapshot(room.roomId, force: true)
         return snapshot.room
     }
 
@@ -84,43 +86,73 @@ final class HuyaSite: LiveSite {
     }
 
     func resetSession() {
-        viewerUID = nil
-        roomCache = [:]
+        withCacheLock {
+            viewerUID = nil
+            roomCache = [:]
+        }
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
         let snapshot = try await loadSnapshot(room.roomId, force: true)
         let bitRate = Int(quality.requestValue) ?? 0
         let uid = try await anonymousUID()
-        var lines: [PlayLine] = []
         // Source quality is bitRate 0. Keep FLV and HLS of that same tier.
         // FLV is listed first because that is the line Pure Live uses for the
         // highest picture; HLS is the fallback of the same quality, not a lower one.
-        let ordered = snapshot.lines.sorted { lhs, rhs in
-            if lhs.isFLV != rhs.isFLV { return lhs.isFLV && !rhs.isFLV }
-            return lhs.streamName < rhs.streamName
-        }
-        for line in ordered {
-            do {
-                let url = try signedURL(line: line, bitRate: bitRate, uid: uid)
-                lines.append(
-                    PlayLine(
+        let ordered = snapshot.lines.filter(\.isFLV) + snapshot.lines.filter { !$0.isFLV }
+        let headers = [
+            "User-Agent": mobileUA,
+            "Referer": "https://www.huya.com/",
+            "Origin": "https://www.huya.com",
+        ]
+        var lines: [PlayLine] = []
+        // Sign each line while keeping server priority order; isolate single-line failures.
+        let results = await withTaskGroup(of: (Int, PlayLine?).self) { group in
+            for (index, line) in ordered.enumerated() {
+                group.addTask { [weak self] in
+                    guard let self else { return (index, nil) }
+                    guard let url = try? self.signedURL(line: line, bitRate: bitRate, uid: uid) else {
+                        return (index, nil)
+                    }
+                    let cdnName = Self.friendlyCDNName(line.cdnType)
+                    let formatLabel = line.isFLV ? "FLV" : "HLS"
+                    let playLine = PlayLine(
                         url: url,
                         format: line.isFLV ? .flv : .hls,
                         codec: "avc",
-                        headers: [
-                            "User-Agent": mobileUA,
-                            "Referer": "https://www.huya.com/",
-                            "Origin": "https://www.huya.com",
-                        ]
+                        headers: headers,
+                        label: "\(cdnName) · \(formatLabel)",
+                        leaseDuration: line.isFLV ? 105 : nil
                     )
-                )
-            } catch {
-                continue
+                    return (index, playLine)
+                }
             }
+            var collected: [(Int, PlayLine)] = []
+            for await (index, line) in group {
+                if let line { collected.append((index, line)) }
+            }
+            return collected.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        var seen = Set<String>()
+        for line in results where seen.insert(line.url).inserted {
+            lines.append(line)
         }
         guard !lines.isEmpty else { throw SiteError.message("虎牙没有返回可播放地址") }
         return PlayResolution(quality: quality, appliedQualityName: quality.name, lines: lines)
+    }
+
+    private static func friendlyCDNName(_ cdnType: String) -> String {
+        switch cdnType.uppercased() {
+        case "AL": return "阿里线路"
+        case "TX": return "腾讯线路"
+        case "HW": return "华为线路"
+        case "HS": return "火山线路"
+        case "WS": return "网宿线路"
+        case "BD": return "百度线路"
+        case "HY": return "虎牙线路"
+        default:
+            return cdnType.isEmpty ? "虎牙线路" : "\(cdnType) 线路"
+        }
     }
 
     private func liveList(gameId: String?, page: Int) async throws -> [LiveRoom] {
@@ -132,14 +164,31 @@ final class HuyaSite: LiveSite {
             headers: ["User-Agent": mobileUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
         )
         let json = try JSONSerialization.jsonObject(with: Data(text.utf8))
-        return JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["datas"]).map { item in
+        return Self.parseBrowseRooms(from: JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["datas"]))
+    }
+
+    static func parseBrowseRooms(from list: [Any]) -> [LiveRoom] {
+        let replayTags: Set<String> = ["重播", "录播", "轮播"]
+        return list.compactMap { item -> LiveRoom? in
             let row = JSONBox.dict(item)
+            let roomId = JSONBox.string(row["profileRoom"])
+            guard !roomId.isEmpty else { return nil }
+            if JSONBox.string(row["isReplay"]) == "1" || (row["isReplay"] as? Bool) == true {
+                return nil
+            }
+            if let liveOn = JSONBox.int(row["gameLiveOn"]), liveOn != 1 {
+                return nil
+            }
+            let tag = JSONBox.string(row["recommendTagName"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if replayTags.contains(tag) {
+                return nil
+            }
             var cover = JSONBox.string(row["screenshot"])
-            if !cover.contains("?") { cover += "?x-oss-process=style/w338_h190&" }
+            if !cover.isEmpty, !cover.contains("?") { cover += "?x-oss-process=style/w338_h190&" }
             let title = JSONBox.string(row["introduction"])
             return LiveRoom(
                 platform: .huya,
-                roomId: JSONBox.string(row["profileRoom"]),
+                roomId: roomId,
                 title: title.isEmpty ? JSONBox.string(row["roomName"]) : title,
                 nick: JSONBox.string(row["nick"]),
                 cover: cover,
@@ -152,7 +201,7 @@ final class HuyaSite: LiveSite {
     }
 
     private func loadSnapshot(_ roomId: String, force: Bool = false) async throws -> HuyaRoomSnapshot {
-        if !force, let cached = roomCache[roomId] { return cached }
+        if !force, let cached = withCacheLock({ roomCache[roomId] }) { return cached }
         var pageHeaders = ["User-Agent": pageUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
         let loginCookie = AccountStore.shared.cookie(for: .huya)
         if !loginCookie.isEmpty { pageHeaders["Cookie"] = loginCookie }
@@ -160,15 +209,22 @@ final class HuyaSite: LiveSite {
             "https://www.huya.com/\(roomId)",
             headers: pageHeaders
         )
-        guard let roomJSON = jsonObject(in: html, after: "TT_ROOM_DATA"),
-              let streamJSON = jsonObject(in: html, after: "stream:") else {
-            throw SiteError.message("虎牙房间页没有直播流信息")
+        guard let roomJSON = jsonObject(in: html, after: "TT_ROOM_DATA") else {
+            throw SiteError.message("虎牙房间页没有房间信息")
         }
         let roomData = JSONBox.dict(try JSONSerialization.jsonObject(with: Data(roomJSON.utf8)))
-        let streamRoot = JSONBox.dict(try JSONSerialization.jsonObject(with: Data(streamJSON.utf8)))
+        let living = JSONBox.string(roomData["state"]) == "ON"
+            && JSONBox.string(roomData["isReplay"]) != "1"
+            && (roomData["isReplay"] as? Bool) != true
+        var streamRoot: [String: Any] = [:]
+        if let streamJSON = jsonObject(in: html, after: "stream:"),
+           let parsed = try? JSONSerialization.jsonObject(with: Data(streamJSON.utf8)) {
+            streamRoot = JSONBox.dict(parsed)
+        } else if living {
+            throw SiteError.message("虎牙房间页没有直播流信息")
+        }
         let streamData = JSONBox.dict(JSONBox.array(streamRoot["data"]).first)
         let liveInfo = JSONBox.dict(streamData["gameLiveInfo"])
-        let living = JSONBox.string(roomData["state"]) == "ON" && JSONBox.string(roomData["isReplay"]) != "1" && (roomData["isReplay"] as? Bool) != true
         var lines: [HuyaLine] = []
         var presenter = 0
         if living {
@@ -176,13 +232,14 @@ final class HuyaSite: LiveSite {
                 let row = JSONBox.dict(item)
                 presenter = JSONBox.int(row["lChannelId"]) ?? presenter
                 let streamName = JSONBox.string(row["sStreamName"])
+                let cdnType = JSONBox.string(row["sCdnType"])
                 let flv = JSONBox.string(row["sFlvUrl"])
                 let hls = JSONBox.string(row["sHlsUrl"])
                 if !flv.isEmpty {
-                    lines.append(HuyaLine(base: secure(flv), streamName: streamName, antiCode: JSONBox.string(row["sFlvAntiCode"]), isFLV: true, presenterUID: presenter))
+                    lines.append(HuyaLine(base: secure(flv), streamName: streamName, antiCode: JSONBox.string(row["sFlvAntiCode"]), isFLV: true, presenterUID: presenter, cdnType: cdnType))
                 }
                 if !hls.isEmpty {
-                    lines.append(HuyaLine(base: secure(hls), streamName: streamName, antiCode: JSONBox.string(row["sHlsAntiCode"]), isFLV: false, presenterUID: presenter))
+                    lines.append(HuyaLine(base: secure(hls), streamName: streamName, antiCode: JSONBox.string(row["sHlsAntiCode"]), isFLV: false, presenterUID: presenter, cdnType: cdnType))
                 }
             }
         }
@@ -193,19 +250,25 @@ final class HuyaSite: LiveSite {
             return (name, JSONBox.int(row["iBitRate"]) ?? 0)
         }
         let title = JSONBox.string(liveInfo["introduction"])
+        let nick = JSONBox.string(liveInfo["nick"])
+        let cover = JSONBox.string(liveInfo["screenshot"])
+        let avatar = JSONBox.string(liveInfo["avatar180"])
+        let area = JSONBox.string(liveInfo["gameFullName"])
         let room = LiveRoom(
             platform: .huya,
             roomId: roomId,
             title: title.isEmpty ? JSONBox.string(roomData["intro"]) : title,
-            nick: JSONBox.string(liveInfo["nick"]),
-            cover: JSONBox.string(liveInfo["screenshot"]),
-            avatar: JSONBox.string(liveInfo["avatar180"]),
-            watching: JSONBox.string(liveInfo["totalCount"]),
-            area: JSONBox.string(liveInfo["gameFullName"]),
+            nick: nick.isEmpty ? JSONBox.string(roomData["nick"]) : nick,
+            cover: cover.isEmpty ? JSONBox.string(roomData["screenshot"]) : cover,
+            avatar: avatar.isEmpty ? JSONBox.string(roomData["avatar"]) : avatar,
+            watching: living ? JSONBox.string(liveInfo["totalCount"]) : "",
+            area: area.isEmpty ? JSONBox.string(roomData["gameFullName"]) : area,
             status: living ? .live : .offline
         )
         let snapshot = HuyaRoomSnapshot(room: room, lines: lines, rates: rates)
-        roomCache[roomId] = snapshot
+        withCacheLock {
+            roomCache[roomId] = snapshot
+        }
         return snapshot
     }
 
@@ -227,8 +290,10 @@ final class HuyaSite: LiveSite {
         let ctype = original["ctype"]?.isEmpty == false ? original["ctype"]! : "huya_webh5"
         let platformId = original["t"]?.isEmpty == false ? original["t"]! : "100"
         let now = Int(Date().timeIntervalSince1970 * 1000)
+        signatureLock.lock()
         let currentMillis = max(now, lastSignatureMillis + 1)
         lastSignatureMillis = currentMillis
+        signatureLock.unlock()
         guard let wsTimeRaw = original["wsTime"], Int(wsTimeRaw, radix: 16) != nil else {
             throw SiteError.message("虎牙防盗链缺少时间")
         }
@@ -262,7 +327,7 @@ final class HuyaSite: LiveSite {
         let login = AccountStore.shared.cookie(for: .huya)
         if let uid = Int(CookieSupport.value(login, name: "yyuid")), uid > 0 { return uid }
         if let uid = Int(CookieSupport.value(login, name: "udb_uid")), uid > 0 { return uid }
-        if let viewerUID { return viewerUID }
+        if let cachedUID = withCacheLock({ viewerUID }) { return cachedUID }
         let json = try await HTTPClient.postJSON(
             "https://udblgn.huya.com/web/anonymousLogin",
             object: ["appId": 5002, "byPass": 3, "context": "", "version": "2.4", "data": [:] as [String: String]],
@@ -275,8 +340,16 @@ final class HuyaSite: LiveSite {
         guard let uid = JSONBox.int(JSONBox.dict(JSONBox.dict(json)["data"])["uid"]), uid > 0 else {
             throw SiteError.message("虎牙匿名身份获取失败")
         }
-        viewerUID = uid
+        withCacheLock {
+            viewerUID = uid
+        }
         return uid
+    }
+
+    private func withCacheLock<T>(_ body: () -> T) -> T {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return body()
     }
 
     private func rotateUID(_ value: Int) -> Int {
@@ -361,6 +434,7 @@ private struct HuyaLine {
     var antiCode: String
     var isFLV: Bool
     var presenterUID: Int
+    var cdnType: String
 }
 
 private struct HuyaRoomSnapshot {

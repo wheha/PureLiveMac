@@ -30,13 +30,22 @@
 		0000000000000000000000D8 /* BilibiliQRLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000078 /* BilibiliQRLogin.swift */; };
 		0000000000000000000000D9 /* LoginWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000079 /* LoginWebView.swift */; };
 		0000000000000000000000DA /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* AccountSheet.swift */; };
-		0000000000000000000000DB /* WhiteTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* WhiteTheme.swift */; };
 		0000000000000000000000DC /* WindowChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* WindowChrome.swift */; };
-		0000000000000000000000DD /* IconRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082 /* IconRail.swift */; };
 		0000000000000000000000DE /* RoomCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083 /* RoomCard.swift */; };
 		0000000000000000000000DF /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* ScreenshotDemo.swift */; };
 		000000000000000000000133 /* AudioTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* AudioTimingTests.swift */; };
 		000000000000000000000135 /* LoginQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000134 /* LoginQualityTests.swift */; };
+		0000000000000000000000E0 /* AppPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000085 /* AppPreferences.swift */; };
+		0000000000000000000000E1 /* ImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000086 /* ImageCache.swift */; };
+		0000000000000000000000E2 /* FLVDemuxer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000087 /* FLVDemuxer.swift */; };
+		0000000000000000000000E3 /* LiveSyncController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000088 /* LiveSyncController.swift */; };
+		0000000000000000000000E4 /* PiPManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000089 /* PiPManager.swift */; };
+		0000000000000000000000E5 /* AppleTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000008A /* AppleTheme.swift */; };
+		0000000000000000000000E6 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000008B /* SettingsSheet.swift */; };
+		000000000000000000000137 /* FLVDemuxerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000136 /* FLVDemuxerTests.swift */; };
+		000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000138 /* LiveSyncControllerTests.swift */; };
+		00000000000000000000013B /* NativeChipStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013A /* NativeChipStrip.swift */; };
+		00000000000000000000013D /* CategoryChipBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013C /* CategoryChipBarTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -77,13 +86,22 @@
 		000000000000000000000078 /* BilibiliQRLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliQRLogin.swift; sourceTree = "<group>"; };
 		000000000000000000000079 /* LoginWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginWebView.swift; sourceTree = "<group>"; };
 		00000000000000000000007A /* AccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSheet.swift; sourceTree = "<group>"; };
-		000000000000000000000080 /* WhiteTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhiteTheme.swift; sourceTree = "<group>"; };
 		000000000000000000000081 /* WindowChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowChrome.swift; sourceTree = "<group>"; };
-		000000000000000000000082 /* IconRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconRail.swift; sourceTree = "<group>"; };
 		000000000000000000000083 /* RoomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCard.swift; sourceTree = "<group>"; };
 		000000000000000000000084 /* ScreenshotDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotDemo.swift; sourceTree = "<group>"; };
 		000000000000000000000132 /* AudioTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTimingTests.swift; sourceTree = "<group>"; };
 		000000000000000000000134 /* LoginQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginQualityTests.swift; sourceTree = "<group>"; };
+		000000000000000000000085 /* AppPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPreferences.swift; sourceTree = "<group>"; };
+		000000000000000000000086 /* ImageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageCache.swift; sourceTree = "<group>"; };
+		000000000000000000000087 /* FLVDemuxer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLVDemuxer.swift; sourceTree = "<group>"; };
+		000000000000000000000088 /* LiveSyncController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSyncController.swift; sourceTree = "<group>"; };
+		000000000000000000000089 /* PiPManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPManager.swift; sourceTree = "<group>"; };
+		00000000000000000000008A /* AppleTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTheme.swift; sourceTree = "<group>"; };
+		00000000000000000000008B /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
+		000000000000000000000136 /* FLVDemuxerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLVDemuxerTests.swift; sourceTree = "<group>"; };
+		000000000000000000000138 /* LiveSyncControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSyncControllerTests.swift; sourceTree = "<group>"; };
+		00000000000000000000013A /* NativeChipStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChipStrip.swift; sourceTree = "<group>"; };
+		00000000000000000000013C /* CategoryChipBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryChipBarTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -117,6 +135,8 @@
 				000000000000000000000065 /* LibraryStore.swift */,
 				000000000000000000000066 /* Models.swift */,
 				000000000000000000000067 /* PureLiveMacApp.swift */,
+				000000000000000000000085 /* AppPreferences.swift */,
+				000000000000000000000086 /* ImageCache.swift */,
 				00000000000000000000007B /* Account */,
 				000000000000000000000008 /* Sites */,
 				000000000000000000000009 /* Player */,
@@ -146,6 +166,9 @@
 				000000000000000000000068 /* FLVHardwarePlayer.swift */,
 				000000000000000000000069 /* PlaybackSession.swift */,
 				00000000000000000000006A /* PlayerSurface.swift */,
+				000000000000000000000087 /* FLVDemuxer.swift */,
+				000000000000000000000088 /* LiveSyncController.swift */,
+				000000000000000000000089 /* PiPManager.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -153,15 +176,16 @@
 		00000000000000000000000A /* UI */ = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000082 /* IconRail.swift */,
 				00000000000000000000006F /* PlayerPage.swift */,
 				000000000000000000000083 /* RoomCard.swift */,
 				000000000000000000000070 /* RootView.swift */,
 				000000000000000000000084 /* ScreenshotDemo.swift */,
-				000000000000000000000080 /* WhiteTheme.swift */,
 				000000000000000000000081 /* WindowChrome.swift */,
 				000000000000000000000079 /* LoginWebView.swift */,
 				00000000000000000000007A /* AccountSheet.swift */,
+				00000000000000000000008A /* AppleTheme.swift */,
+				00000000000000000000008B /* SettingsSheet.swift */,
+				00000000000000000000013A /* NativeChipStrip.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -184,6 +208,9 @@
 				000000000000000000000130 /* PlaybackSmokeTests.swift */,
 				000000000000000000000132 /* AudioTimingTests.swift */,
 				000000000000000000000134 /* LoginQualityTests.swift */,
+				000000000000000000000136 /* FLVDemuxerTests.swift */,
+				000000000000000000000138 /* LiveSyncControllerTests.swift */,
+				00000000000000000000013C /* CategoryChipBarTests.swift */,
 			);
 			path = PureLiveMacTests;
 			sourceTree = "<group>";
@@ -279,15 +306,21 @@
 				0000000000000000000000D8 /* BilibiliQRLogin.swift in Sources */,
 				0000000000000000000000D9 /* LoginWebView.swift in Sources */,
 				0000000000000000000000DA /* AccountSheet.swift in Sources */,
-				0000000000000000000000DB /* WhiteTheme.swift in Sources */,
 				0000000000000000000000DC /* WindowChrome.swift in Sources */,
-				0000000000000000000000DD /* IconRail.swift in Sources */,
 				0000000000000000000000DE /* RoomCard.swift in Sources */,
 				0000000000000000000000DF /* ScreenshotDemo.swift in Sources */,
+				0000000000000000000000E0 /* AppPreferences.swift in Sources */,
+				0000000000000000000000E1 /* ImageCache.swift in Sources */,
+				0000000000000000000000E2 /* FLVDemuxer.swift in Sources */,
+				0000000000000000000000E3 /* LiveSyncController.swift in Sources */,
+				0000000000000000000000E4 /* PiPManager.swift in Sources */,
+				0000000000000000000000E5 /* AppleTheme.swift in Sources */,
+				0000000000000000000000E6 /* SettingsSheet.swift in Sources */,
+				00000000000000000000013B /* NativeChipStrip.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */, 000000000000000000000137 /* FLVDemuxerTests.swift in Sources */, 000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */, 00000000000000000000013D /* CategoryChipBarTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */

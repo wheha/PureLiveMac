@@ -1,10 +1,11 @@
+import AppKit
 import SwiftUI
 
-enum BrowseSection: Hashable {
-    case home
-    case live
+enum SidebarDestination: Hashable {
+    case platform(LivePlatform)
     case favorites
     case history
+    case room(String)
 }
 
 enum CategoryChip: Hashable, Identifiable {
@@ -26,359 +27,600 @@ enum CategoryChip: Hashable, Identifiable {
     }
 }
 
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var accounts: AccountStore
-    @State private var rail: RailItem = .home
+    @EnvironmentObject private var preferences: AppPreferences
+
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var windowBox = WeakWindowBox()
+    @State private var isWindowFullScreen = false
+    @State private var isVideoFullScreen = false
+    @State private var enteredOSFullScreenForVideo = false
+    @State private var savedColumnVisibility: NavigationSplitViewVisibility = .all
+    @State private var activeSection: SidebarDestination = .platform(.bilibili)
     @State private var platform: LivePlatform = .bilibili
     @State private var chip: CategoryChip = .recommend
+    @State private var selectedArea: LiveArea?
     @State private var categories: [LivePlatform: [LiveCategory]] = [:]
     @State private var rooms: [LiveRoom] = []
     @State private var searchText = ""
     @State private var searching = false
     @State private var loading = false
     @State private var errorText: String?
+
     @State private var openedRooms: [LiveRoom] = []
     @State private var selectedRoomID: String?
-    @State private var showSidebar = true
+    @State private var pipRoomID: String?
+
     @State private var showAccounts = false
-    @State private var forcedTooltip: RailItem?
+    @State private var showSettings = false
+    @State private var libraryRefreshTask: Task<Void, Never>?
+    @State private var refreshingLibrary = false
+
+    private var watching: Bool { selectedRoomID != nil }
+
+    private var activeRoom: LiveRoom? {
+        guard let selectedRoomID else { return nil }
+        return openedRooms.first(where: { $0.id == selectedRoomID })
+    }
+
+    private var mountedRooms: [LiveRoom] {
+        openedRooms.filter { $0.id == selectedRoomID || $0.id == pipRoomID }
+    }
+
+    private var preferredScheme: ColorScheme? {
+        switch preferences.appearanceMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    private var sidebarSelection: Binding<SidebarDestination?> {
+        Binding(
+            get: {
+                if let selectedRoomID {
+                    return .room(selectedRoomID)
+                }
+                return activeSection
+            },
+            set: { newValue in
+                guard let newValue else { return }
+                switch newValue {
+                case .platform(let p):
+                    selectPlatform(p)
+                case .favorites:
+                    selectCollection(.favorites)
+                case .history:
+                    selectCollection(.history)
+                case .room(let roomID):
+                    selectedRoomID = roomID
+                }
+            }
+        )
+    }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            HStack(spacing: 0) {
-                IconRail(selection: rail, forcedTooltip: forcedTooltip) { item in
-                    selectRail(item)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 192, ideal: 212, max: 256)
+        } detail: {
+            detailStage
+                .background(isVideoFullScreen ? Color.black : AppleTheme.canvas)
+                .toolbar {
+                    toolbarContent
                 }
-                .zIndex(40)
-                if showSidebar || watching {
-                    roomSidebar
-                        .zIndex(1)
-                }
-                content
-                    .padding(.top, 44)
-            }
-            topBar
-                .zIndex(10)
         }
-        .background(WhiteTheme.canvas)
-        .background(WindowChromeInstaller())
-        .ignoresSafeArea(.container, edges: .top)
-        .preferredColorScheme(.light)
+        .background(
+            WindowChromeInstaller(
+                appearanceMode: preferences.appearanceMode,
+                isVideoFullScreen: isVideoFullScreen,
+                onWindowFullScreenChange: handleWindowFullScreenChange,
+                onWindowResolved: { windowBox.window = $0 }
+            )
+            .frame(width: 0, height: 0)
+        )
+        .preferredColorScheme(preferredScheme)
         .sheet(isPresented: $showAccounts) {
             AccountSheet()
                 .environmentObject(accounts)
         }
-        .task { await loadCategories() }
-        .task(id: reloadKey) { await reload() }
+        .sheet(isPresented: $showSettings) {
+            SettingsSheet(showsDoneButton: true)
+                .environmentObject(preferences)
+        }
+        .task { await loadAllCategories() }
+        .task(id: reloadKey) { await reload(clearFirst: true) }
         .task { await runScreenshotDemoIfNeeded() }
     }
 
     private var reloadKey: String {
-        "\(rail.rawValue)-\(platform.rawValue)-\(chip.id)-\(searching)"
+        "\(activeSectionHash)-\(platform.rawValue)-\(chip.id)-\(selectedArea?.id ?? "all")-\(searching)"
     }
 
-    private var watching: Bool { selectedRoomID != nil }
+    private var activeSectionHash: String {
+        switch activeSection {
+        case .platform(let p): return "p-\(p.rawValue)"
+        case .favorites: return "favorites"
+        case .history: return "history"
+        case .room(let id): return "room-\(id)"
+        }
+    }
 
-    private var content: some View {
+    // MARK: - Minimalist Sequoia Sidebar
+
+    private var sidebar: some View {
+        List(selection: sidebarSelection) {
+            Section("发现") {
+                ForEach(LivePlatform.sidebarOrder) { item in
+                    HStack(spacing: 9) {
+                        Circle()
+                            .fill(item.badgeColor)
+                            .frame(width: 8, height: 8)
+                            .frame(width: 16, alignment: .center)
+                        Text(item.title)
+                            .font(.system(size: 13))
+                        Spacer()
+                        if accounts.isLoggedIn(item) {
+                            Circle()
+                                .fill(Color.green.opacity(0.85))
+                                .frame(width: 5, height: 5)
+                                .help("已登录")
+                        }
+                    }
+                    .padding(.vertical, 1)
+                    .tag(SidebarDestination.platform(item))
+                }
+            }
+
+            Section("资料库") {
+                HStack(spacing: 9) {
+                    Image(systemName: "heart")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16)
+                    Text("关注")
+                        .font(.system(size: 13))
+                    Spacer()
+                    if !library.favorites.isEmpty {
+                        Text("\(library.favorites.count)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.vertical, 1)
+                .tag(SidebarDestination.favorites)
+
+                HStack(spacing: 9) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16)
+                    Text("观看历史")
+                        .font(.system(size: 13))
+                    Spacer()
+                    if !library.history.isEmpty {
+                        Text("\(library.history.count)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.vertical, 1)
+                .tag(SidebarDestination.history)
+            }
+
+            if !openedRooms.isEmpty {
+                Section("正在打开") {
+                    ForEach(openedRooms) { room in
+                        OpenRoomSidebarRow(
+                            room: room,
+                            isCurrent: selectedRoomID == room.id,
+                            isPiP: pipRoomID == room.id,
+                            onClose: { closeTab(room) }
+                        )
+                        .tag(SidebarDestination.room(room.id))
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    // MARK: - Detail Stage (Only mount active or PiP PlayerPage so clicks are NEVER blocked)
+
+    private var detailStage: some View {
         ZStack {
             browseContent
                 .opacity(watching ? 0 : 1)
                 .allowsHitTesting(!watching)
+                .accessibilityHidden(watching)
 
-            ForEach(openedRooms) { room in
+            ForEach(mountedRooms) { room in
                 PlayerPage(
                     room: room,
                     isActive: selectedRoomID == room.id,
+                    isFullScreen: isVideoFullScreen,
+                    onToggleFullScreen: toggleVideoFullScreen,
                     onBack: returnToBrowse,
                     onDetail: { fresh in
-                        if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
-                            openedRooms[index] = fresh
+                        let merged = room.merged(with: fresh)
+                        if let index = openedRooms.firstIndex(where: { $0.id == merged.id }) {
+                            openedRooms[index] = merged
+                        }
+                        library.updateDetail(merged)
+                        if !merged.isLive, !searching, case .platform = activeSection {
+                            rooms.removeAll { $0.id == merged.id }
+                        } else if !searching, (activeSection == .favorites || activeSection == .history) {
+                            let isFavorites = (activeSection == .favorites)
+                            let source = isFavorites ? library.favorites : library.history
+                            rooms = library.preparedLibraryView(
+                                from: source,
+                                sortLiveFirst: isFavorites,
+                                forceRefresh: false,
+                                maxRefreshCount: 0
+                            ).display
+                        }
+                    },
+                    onPiPChanged: { active in
+                        if active {
+                            pipRoomID = room.id
+                        } else if pipRoomID == room.id {
+                            pipRoomID = nil
                         }
                     }
                 )
                 .environmentObject(library)
                 .environmentObject(accounts)
+                .environmentObject(preferences)
                 .opacity(selectedRoomID == room.id ? 1 : 0)
                 .allowsHitTesting(selectedRoomID == room.id)
+                .zIndex(selectedRoomID == room.id ? 10 : -1)
+                .ignoresSafeArea(isVideoFullScreen ? .all : [])
             }
         }
+        .ignoresSafeArea(isVideoFullScreen ? .all : [])
     }
 
-    private var topBar: some View {
-        HStack(spacing: 14) {
-            Color.clear.frame(width: 68, height: 28)
-            if watching {
-                Button {
-                    returnToBrowse()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.left")
-                        Text("返回选台")
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(WhiteTheme.text)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(WhiteTheme.chip)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    showSidebar.toggle()
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(WhiteTheme.text)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .help("侧栏")
+    // MARK: - Minimal Context-Aware Toolbar
 
-                platformTabs
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            if let activeRoom {
+                HStack(spacing: 8) {
+                    Button {
+                        returnToBrowse()
+                    } label: {
+                        Label("返回", systemImage: "chevron.left")
+                    }
+                    .help("返回浏览 (Esc)")
+
+                    Text(activeRoom.nick.isEmpty ? activeRoom.title : activeRoom.nick)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text(sectionTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AppleTheme.label)
+            }
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            if !watching {
+                compactSearchField
+
+                Button {
+                    Task {
+                        if searching {
+                            await search()
+                        } else {
+                            await reload(clearFirst: false)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .help("刷新 (⌘R)")
+                .disabled(loading || refreshingLibrary)
             }
 
-            Spacer()
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .help("设置 (⌘,)")
 
             Button {
                 showAccounts = true
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle")
-                    Text(accountSummary)
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(WhiteTheme.loginText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(WhiteTheme.loginFill)
-                .clipShape(Capsule())
+                Image(systemName: loggedInCount > 0 ? "person.crop.circle.fill" : "person.crop.circle")
+                    .foregroundStyle(loggedInCount > 0 ? AppleTheme.accentBlue : .primary)
             }
-            .buttonStyle(.plain)
+            .help(loggedInCount > 0 ? "已登录 \(loggedInCount) 个平台" : "登录平台账号")
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 16)
-        .frame(height: 36)
-        .background(Color.clear)
-        .background(WindowDragRegion())
     }
 
-    private var accountSummary: String {
-        let loggedIn = LivePlatform.allCases.filter { accounts.isLoggedIn($0) }.count
-        return loggedIn == 0 ? "登录" : "已登录 \(loggedIn)"
-    }
-
-    private var platformTabs: some View {
-        HStack(spacing: 6) {
-            ForEach(LivePlatform.sidebarOrder) { item in
+    private var compactSearchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            TextField("搜索直播间", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .frame(width: 150)
+                .onSubmit {
+                    Task { await search() }
+                }
+            if !searchText.isEmpty {
                 Button {
-                    selectPlatform(item)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(item.badgeLetter)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 18, height: 18)
-                            .background(item.badgeColor)
-                            .clipShape(Circle())
-                        Text(item.title)
-                            .font(.system(size: 12, weight: platform == item ? .semibold : .regular))
-                            .foregroundStyle(platform == item ? Color.white : WhiteTheme.text)
+                    searchText = ""
+                    if searching {
+                        searching = false
+                        Task { await reload(clearFirst: true) }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(platform == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
-                    .clipShape(Capsule())
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.055))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(AppleTheme.hairline, lineWidth: 0.5)
+        )
     }
 
-    private var roomSidebar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            searchField
-                .padding(.horizontal, 12)
-                .padding(.top, 44)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    if openedRooms.isEmpty {
-                        Text("打开的直播间会出现在这里")
-                            .font(.system(size: 12))
-                            .foregroundStyle(WhiteTheme.muted)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 4)
-                    }
-                    ForEach(openedRooms) { room in
-                        roomTab(room)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 16)
-            }
-        }
-        .frame(width: 196)
-        .background(WhiteTheme.sidebar)
-    }
-
-    private func roomTab(_ room: LiveRoom) -> some View {
-        let selected = selectedRoomID == room.id
-        return HStack(spacing: 8) {
-            Button {
-                selectRoom(room)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(room.nick.isEmpty ? room.title : room.nick)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Color.white : WhiteTheme.text)
-                        .lineLimit(1)
-                    Text(room.title)
-                        .font(.system(size: 11))
-                        .foregroundStyle(selected ? Color.white.opacity(0.78) : WhiteTheme.muted)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                closeTab(room)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white.opacity(0.86) : WhiteTheme.secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .help("关闭")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(selected ? WhiteTheme.chipSelected : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture { selectRoom(room) }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            TextField("搜索直播间或主播", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .onSubmit { Task { await search() } }
-            Button {
-                Task { await search() }
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(WhiteTheme.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(WhiteTheme.canvas)
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WhiteTheme.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
+    // MARK: - Browse Stage
 
     private var browseContent: some View {
         VStack(spacing: 0) {
             if showsChips {
-                chipRow
+                VStack(spacing: 0) {
+                    chipRow
+                    if let subAreas = activeSubAreas, subAreas.count > 1 {
+                        subAreaRow(subAreas)
+                    }
+                    Divider()
+                }
+                .padding(.top, 2)
+                .background(AppleTheme.canvas)
+                .zIndex(10)
             }
+
             if loading && rooms.isEmpty {
-                ProgressView("正在加载")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("正在加载…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(AppleTheme.secondaryLabel)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let errorText, rooms.isEmpty {
-                Text(errorText)
-                    .foregroundStyle(WhiteTheme.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(errorText)
+                } actions: {
+                    Button("重试") {
+                        Task {
+                            if searching {
+                                await search()
+                            } else {
+                                await reload(clearFirst: true)
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rooms.isEmpty {
-                Text(emptyText)
-                    .foregroundStyle(WhiteTheme.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    emptyTitle,
+                    systemImage: emptyIcon,
+                    description: Text(emptyDescription)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 236), spacing: 18)], spacing: 24) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 248, maximum: 324), spacing: 18)],
+                        spacing: 22
+                    ) {
                         ForEach(rooms) { room in
-                            RoomCard(room: room, favorite: library.isFavorite(room)) {
+                            RoomCard(
+                                room: room,
+                                favorite: library.isFavorite(room),
+                                showPlatformBadge: showsPlatformBadgeOnCards,
+                                showLiveStatusBadge: showsLiveStatusBadgeOnCards,
+                                isCheckingLiveStatus: refreshingLibrary,
+                                isInteractive: !watching
+                            ) {
                                 open(room)
                             } onFavorite: {
                                 library.toggleFavorite(room)
+                                if activeSection == .favorites && !searching {
+                                    rooms.removeAll { $0.id == room.id }
+                                }
                             }
                         }
                     }
                     .padding(.horizontal, 22)
-                    .padding(.top, 4)
+                    .padding(.top, 18)
                     .padding(.bottom, 28)
                 }
+                .clipped()
+                .zIndex(1)
             }
         }
-        .background(WhiteTheme.canvas)
+        .background(AppleTheme.canvas)
     }
 
     private var chipRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(chips) { item in
-                    Button {
-                        chip = item
-                        searching = false
-                    } label: {
-                        Text(item.title)
-                            .font(.system(size: 13, weight: chip == item ? .semibold : .regular))
-                            .foregroundStyle(chip == item ? Color.white : WhiteTheme.text)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(chip == item ? WhiteTheme.chipSelected : WhiteTheme.chip)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 2)
-            .padding(.bottom, 16)
+        NativeChipStrip(
+            items: chips.map { ChipStripItem(id: $0.id, title: $0.title) },
+            selectedID: chip.id,
+            style: .primary,
+            isActive: !watching
+        ) { id in
+            selectChip(id: id)
+        }
+        .frame(height: 38)
+    }
+
+    private func subAreaRow(_ areas: [LiveArea]) -> some View {
+        let displayed = Array(areas.prefix(30))
+        let items = [ChipStripItem(id: "__all__", title: "全部")] + displayed.map {
+            ChipStripItem(id: $0.id, title: $0.areaName)
+        }
+        return NativeChipStrip(
+            items: items,
+            selectedID: selectedArea?.id ?? "__all__",
+            style: .secondary,
+            isActive: !watching
+        ) { id in
+            selectSubArea(id: id, in: displayed)
+        }
+        .frame(height: 30)
+    }
+
+    private func selectChip(id: String) {
+        guard let matched = chips.first(where: { $0.id == id }) else { return }
+        chip = matched
+        selectedArea = nil
+        searching = false
+    }
+
+    private func selectSubArea(id: String, in areas: [LiveArea]) {
+        if id == "__all__" {
+            selectedArea = nil
+        } else {
+            selectedArea = areas.first(where: { $0.id == id })
         }
     }
 
+    // MARK: - Helpers
+
+    private var loggedInCount: Int {
+        LivePlatform.allCases.filter { accounts.isLoggedIn($0) }.count
+    }
+
     private var showsChips: Bool {
-        !searching && (rail == .home || rail == .live)
+        if searching { return false }
+        if case .platform = activeSection { return true }
+        return false
+    }
+
+    private var showsPlatformBadgeOnCards: Bool {
+        if searching { return true }
+        switch activeSection {
+        case .favorites, .history: return true
+        default: return false
+        }
+    }
+
+    private var showsLiveStatusBadgeOnCards: Bool {
+        if searching { return true }
+        switch activeSection {
+        case .favorites, .history: return true
+        default: return false
+        }
+    }
+
+    private var activeSubAreas: [LiveArea]? {
+        guard case .category(let category) = chip else {
+            return nil
+        }
+        let filtered = category.children.filter { area in
+            !(area.areaId == "0" || (platform == .douyin && area.areaId == category.id))
+        }
+        return filtered.count > 1 ? filtered : nil
+    }
+
+    private var sectionTitle: String {
+        if searching {
+            return "搜索：\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))"
+        }
+        switch activeSection {
+        case .platform(let p): return p.title
+        case .favorites: return "关注"
+        case .history: return "观看历史"
+        case .room: return "直播播放"
+        }
     }
 
     private var chips: [CategoryChip] {
         [.recommend] + (categories[platform] ?? []).map { .category($0) }
     }
 
-    private var emptyText: String {
-        switch rail {
-        case .favorites: return "还没有关注。在推荐或分区里点心形即可关注。"
-        case .history: return "还没有观看历史。"
-        default: return searching ? "没有搜到直播间" : "这一栏暂时没有直播间"
+    private var emptyTitle: String {
+        if searching { return "没有找到直播间" }
+        switch activeSection {
+        case .favorites: return "暂无关注主播"
+        case .history: return "暂无观看历史"
+        default: return "暂时没有直播"
         }
     }
+
+    private var emptyIcon: String {
+        if searching { return "magnifyingglass" }
+        switch activeSection {
+        case .favorites: return "heart"
+        case .history: return "clock"
+        default: return "tv"
+        }
+    }
+
+    private var emptyDescription: String {
+        if searching { return "试试搜索主播名、房间号或分区。" }
+        switch activeSection {
+        case .favorites: return "悬停直播封面点击心形即可关注。"
+        case .history: return "观看过的直播间会记录在这里。"
+        default: return "换个分区或稍后刷新重试。"
+        }
+    }
+
+    // MARK: - Navigation Actions
 
     private func selectPlatform(_ item: LivePlatform) {
+        if isVideoFullScreen { exitVideoFullScreen() }
+        cancelLibraryRefresh()
         platform = item
+        activeSection = .platform(item)
         chip = .recommend
+        selectedArea = nil
         searching = false
         searchText = ""
         selectedRoomID = nil
-        if rail == .favorites || rail == .history {
-            rail = .home
+        if (categories[item] ?? []).isEmpty {
+            Task { await loadCategories(for: item) }
         }
     }
 
-    private func selectRail(_ item: RailItem) {
-        selectedRoomID = nil
-        rail = item
+    private func selectCollection(_ target: SidebarDestination) {
+        if isVideoFullScreen { exitVideoFullScreen() }
+        cancelLibraryRefresh()
+        activeSection = target
         searching = false
         searchText = ""
-        if item == .home || item == .live {
-            chip = .recommend
-        }
+        selectedRoomID = nil
     }
 
     private func open(_ room: LiveRoom) {
@@ -389,92 +631,308 @@ struct RootView: View {
         library.remember(room)
     }
 
-    private func selectRoom(_ room: LiveRoom) {
-        selectedRoomID = room.id
-    }
-
     private func closeTab(_ room: LiveRoom) {
         openedRooms.removeAll { $0.id == room.id }
+        if pipRoomID == room.id { pipRoomID = nil }
         if selectedRoomID == room.id {
             selectedRoomID = openedRooms.last?.id
+            if selectedRoomID == nil && isVideoFullScreen {
+                exitVideoFullScreen()
+            }
         }
     }
 
     private func returnToBrowse() {
+        if isVideoFullScreen { exitVideoFullScreen() }
         selectedRoomID = nil
     }
 
-    private func loadCategories() async {
-        for item in LivePlatform.allCases {
-            categories[item] = (try? await SiteRegistry.site(for: item).categories()) ?? []
+    // MARK: - Video-Only Fullscreen Lifecycle
+
+    private func toggleVideoFullScreen() {
+        if isVideoFullScreen {
+            exitVideoFullScreen()
+        } else {
+            enterVideoFullScreen()
         }
     }
 
-    private func reload() async {
-        if searching { return }
-        loading = true
-        errorText = nil
-        defer { loading = false }
-        do {
-            switch rail {
-            case .favorites:
-                rooms = library.favorites
-            case .history:
-                rooms = library.history
-            case .home, .live:
-                rooms = try await loadBrowseRooms()
-            }
-        } catch {
-            rooms = []
-            errorText = error.localizedDescription
+    private func enterVideoFullScreen() {
+        guard watching else { return }
+        if !isVideoFullScreen {
+            savedColumnVisibility = columnVisibility
         }
+        isVideoFullScreen = true
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            columnVisibility = .detailOnly
+        }
+        let window = windowBox.window ?? NSApp.keyWindow
+        WindowChromeInstaller.apply(to: window, appearanceMode: preferences.appearanceMode, isVideoFullScreen: true)
+        if let window, !window.styleMask.contains(.fullScreen) {
+            enteredOSFullScreenForVideo = true
+            window.toggleFullScreen(nil)
+        } else {
+            enteredOSFullScreenForVideo = false
+        }
+    }
+
+    private func exitVideoFullScreen() {
+        guard isVideoFullScreen else { return }
+        let window = windowBox.window ?? NSApp.keyWindow
+        if enteredOSFullScreenForVideo, let window, window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+        } else {
+            restoreChromeAfterVideoFullScreen()
+        }
+    }
+
+    private func restoreChromeAfterVideoFullScreen() {
+        isVideoFullScreen = false
+        enteredOSFullScreenForVideo = false
+        columnVisibility = savedColumnVisibility
+        let window = windowBox.window ?? NSApp.keyWindow
+        WindowChromeInstaller.apply(to: window, appearanceMode: preferences.appearanceMode, isVideoFullScreen: false)
+    }
+
+    private func handleWindowFullScreenChange(_ entering: Bool) {
+        isWindowFullScreen = entering
+        if entering && watching && !isVideoFullScreen {
+            savedColumnVisibility = columnVisibility
+            enteredOSFullScreenForVideo = true
+            isVideoFullScreen = true
+            columnVisibility = .detailOnly
+            WindowChromeInstaller.apply(
+                to: windowBox.window ?? NSApp.keyWindow,
+                appearanceMode: preferences.appearanceMode,
+                isVideoFullScreen: true
+            )
+        } else if !entering && isVideoFullScreen {
+            restoreChromeAfterVideoFullScreen()
+        }
+    }
+
+    // MARK: - Data Loading
+
+    private func loadAllCategories() async {
+        await withTaskGroup(of: (LivePlatform, [LiveCategory]).self) { group in
+            for item in LivePlatform.allCases {
+                group.addTask {
+                    let list = (try? await SiteRegistry.site(for: item).categories()) ?? []
+                    return (item, list)
+                }
+            }
+            for await (item, list) in group {
+                if !list.isEmpty {
+                    categories[item] = list
+                }
+            }
+        }
+    }
+
+    private func loadCategories(for item: LivePlatform) async {
+        if let list = try? await SiteRegistry.site(for: item).categories(), !list.isEmpty {
+            categories[item] = list
+        }
+    }
+
+    private func cancelLibraryRefresh() {
+        libraryRefreshTask?.cancel()
+        libraryRefreshTask = nil
+        refreshingLibrary = false
+    }
+
+    private func reload(clearFirst: Bool) async {
+        if searching { return }
+        cancelLibraryRefresh()
+        errorText = nil
+        switch activeSection {
+        case .favorites, .history:
+            let isFavorites = (activeSection == .favorites)
+            let source = isFavorites ? library.favorites : library.history
+            let prepared = library.preparedLibraryView(
+                from: source,
+                sortLiveFirst: isFavorites,
+                forceRefresh: !clearFirst,
+                maxRefreshCount: isFavorites ? source.count : 30
+            )
+            rooms = prepared.display
+            loading = false
+            if !prepared.targetsToRefresh.isEmpty {
+                startLibraryStatusRefresh(
+                    targets: prepared.targetsToRefresh,
+                    targetSection: activeSection
+                )
+            }
+        case .platform, .room:
+            if clearFirst {
+                rooms = []
+            }
+            loading = true
+            defer { loading = false }
+            do {
+                rooms = try await loadBrowseRooms()
+            } catch {
+                rooms = []
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
+    private func startLibraryStatusRefresh(targets: [LiveRoom], targetSection: SidebarDestination) {
+        refreshingLibrary = true
+        libraryRefreshTask = Task { @MainActor in
+            var iterator = targets.makeIterator()
+            var pendingBatch: [LiveRoom] = []
+
+            await withTaskGroup(of: LiveRoom?.self) { group in
+                let maxConcurrent = min(6, targets.count)
+                for _ in 0..<maxConcurrent {
+                    guard let target = iterator.next() else { break }
+                    group.addTask {
+                        guard !Task.isCancelled else { return nil }
+                        let site = SiteRegistry.site(for: target.platform)
+                        guard let fresh = try? await site.detail(for: target) else { return nil }
+                        return target.merged(with: fresh)
+                    }
+                }
+
+                for await refreshed in group {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+                    if let refreshed {
+                        pendingBatch.append(refreshed)
+                        if pendingBatch.count >= 4 {
+                            flushLibraryBatch(pendingBatch, targetSection: targetSection)
+                            pendingBatch.removeAll(keepingCapacity: true)
+                        }
+                    }
+                    if let next = iterator.next() {
+                        group.addTask {
+                            guard !Task.isCancelled else { return nil }
+                            let site = SiteRegistry.site(for: next.platform)
+                            guard let fresh = try? await site.detail(for: next) else { return nil }
+                            return next.merged(with: fresh)
+                        }
+                    }
+                }
+            }
+
+            if !pendingBatch.isEmpty {
+                flushLibraryBatch(pendingBatch, targetSection: targetSection)
+            }
+            if !Task.isCancelled {
+                refreshingLibrary = false
+                libraryRefreshTask = nil
+            }
+        }
+    }
+
+    @MainActor
+    private func flushLibraryBatch(_ batch: [LiveRoom], targetSection: SidebarDestination) {
+        guard !batch.isEmpty else { return }
+        library.applyRefreshedDetails(batch)
+        guard !Task.isCancelled, activeSection == targetSection, !searching else { return }
+        let isFavorites = (targetSection == .favorites)
+        let source = isFavorites ? library.favorites : library.history
+        rooms = library.preparedLibraryView(
+            from: source,
+            sortLiveFirst: isFavorites,
+            forceRefresh: false,
+            maxRefreshCount: 0
+        ).display
     }
 
     private func loadBrowseRooms() async throws -> [LiveRoom] {
         let site = SiteRegistry.site(for: platform)
         switch chip {
         case .recommend:
-            return try await site.recommend(page: 1)
+            return (try await site.recommend(page: 1)).filter(\.isLive)
         case .category(let category):
-            if category.children.isEmpty {
-                return try await site.recommend(page: 1)
+            if let selectedArea {
+                return (try await site.rooms(in: selectedArea, page: 1)).filter(\.isLive)
             }
-            var collected: [LiveRoom] = []
-            var seen = Set<String>()
-            for area in category.children.prefix(6) {
-                let items = (try? await site.rooms(in: area, page: 1)) ?? []
-                for room in items where seen.insert(room.id).inserted {
-                    collected.append(room)
+            var areas = category.children
+            if areas.isEmpty, platform == .douyu {
+                let fetched = await SiteRegistry.douyu.fetchSubCategories(for: category)
+                if !fetched.isEmpty {
+                    areas = fetched
+                    if var list = categories[.douyu],
+                       let idx = list.firstIndex(where: { $0.id == category.id }) {
+                        list[idx].children = fetched
+                        categories[.douyu] = list
+                        chip = .category(list[idx])
+                    }
                 }
-                if collected.count >= 30 { break }
             }
-            if collected.isEmpty, let first = category.children.first {
-                return try await site.rooms(in: first, page: 1)
+            if let allArea = areas.first(where: { $0.areaId == "0" || (platform == .douyin && $0.areaId == category.id) }) {
+                return (try await site.rooms(in: allArea, page: 1)).filter(\.isLive)
             }
-            return collected
+            if areas.isEmpty {
+                return (try await site.recommend(page: 1)).filter(\.isLive)
+            }
+            let targetAreas = Array(areas.prefix(4))
+            let batches = await withTaskGroup(of: (Int, [LiveRoom]).self) { group in
+                for (index, area) in targetAreas.enumerated() {
+                    group.addTask {
+                        let items = (try? await site.rooms(in: area, page: 1)) ?? []
+                        return (index, items)
+                    }
+                }
+                var collected: [(Int, [LiveRoom])] = []
+                for await pair in group {
+                    collected.append(pair)
+                }
+                return collected.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            var merged: [LiveRoom] = []
+            var seen = Set<String>()
+            for batch in batches {
+                for room in batch where room.isLive && seen.insert(room.id).inserted {
+                    merged.append(room)
+                }
+                if merged.count >= 36 { break }
+            }
+            if merged.isEmpty, let first = areas.first {
+                return (try await site.rooms(in: first, page: 1)).filter(\.isLive)
+            }
+            return merged
         }
     }
 
     private func search() async {
+        cancelLibraryRefresh()
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         selectedRoomID = nil
         guard !keyword.isEmpty else {
             searching = false
-            await reload()
+            await reload(clearFirst: true)
             return
         }
         searching = true
+        rooms = []
         loading = true
         errorText = nil
         defer { loading = false }
-        var found: [LiveRoom] = []
-        for item in LivePlatform.allCases {
-            if let items = try? await SiteRegistry.site(for: item).search(keyword, page: 1) {
-                found.append(contentsOf: items)
+        let results = await withTaskGroup(of: [LiveRoom].self) { group in
+            for item in LivePlatform.allCases {
+                group.addTask {
+                    (try? await SiteRegistry.site(for: item).search(keyword, page: 1)) ?? []
+                }
             }
+            var all: [LiveRoom] = []
+            for await batch in group {
+                all.append(contentsOf: batch)
+            }
+            return all
         }
-        rooms = found
-        if found.isEmpty { errorText = "没有搜到直播间" }
+        rooms = results.filter(\.isLive) + results.filter { !$0.isLive }
+        if results.isEmpty {
+            errorText = "没有搜到与「\(keyword)」相关的直播间"
+        }
     }
 
     private func runScreenshotDemoIfNeeded() async {
@@ -483,34 +941,55 @@ struct RootView: View {
             if rooms.count >= 2 { break }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let liveRooms = rooms.filter(\.isLive)
-        let first = liveRooms.first ?? rooms.first
-        let second = liveRooms.dropFirst().first ?? rooms.dropFirst().first
-        if let first {
-            open(first)
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            returnToBrowse()
-        }
-        if let second {
-            open(second)
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            returnToBrowse()
-        }
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
         ScreenshotDemo.capture(named: "01-browse.png")
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        forcedTooltip = .favorites
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        ScreenshotDemo.capture(named: "03-hover-tooltip.png")
-        forcedTooltip = nil
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        if let first {
-            selectRoom(first)
+        if let first = rooms.first(where: \.isLive) ?? rooms.first {
+            open(first)
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            ScreenshotDemo.capture(named: "02-watch.png")
         }
-        try? await Task.sleep(nanoseconds: 14_000_000_000)
-        ScreenshotDemo.capture(named: "02-watch.png")
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        try? await Task.sleep(nanoseconds: 500_000_000)
         NSApp.terminate(nil)
+    }
+}
+
+private struct OpenRoomSidebarRow: View {
+    let room: LiveRoom
+    let isCurrent: Bool
+    let isPiP: Bool
+    let onClose: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(isCurrent ? AppleTheme.liveRed : (isPiP ? AppleTheme.accentBlue : Color.secondary.opacity(0.35)))
+                .frame(width: 6, height: 6)
+
+            Text(room.nick.isEmpty ? room.title : room.nick)
+                .font(.system(size: 12.5, weight: isCurrent ? .medium : .regular))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if hovering || isCurrent {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭")
+            }
+        }
+        .padding(.vertical, 1)
+        .onHover { entered in
+            if hovering != entered {
+                hovering = entered
+            }
+        }
     }
 }

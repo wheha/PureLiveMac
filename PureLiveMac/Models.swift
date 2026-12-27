@@ -77,7 +77,28 @@ struct LiveRoom: Identifiable, Hashable, Codable {
     var area: String
     var status: LiveStatus
 
-    var isLive: Bool { status == .live || status == .carousel }
+    var isLive: Bool { status == .live }
+
+    func merged(with fresh: LiveRoom) -> LiveRoom {
+        let freshTitle = fresh.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshNick = fresh.nick.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshCover = fresh.cover.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshAvatar = fresh.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshArea = fresh.area.trimmingCharacters(in: .whitespacesAndNewlines)
+        let freshWatching = fresh.watching.trimmingCharacters(in: .whitespacesAndNewlines)
+        let useFreshTitle = !freshTitle.isEmpty && !(freshTitle == fresh.roomId && !title.isEmpty)
+        return LiveRoom(
+            platform: platform,
+            roomId: fresh.roomId.isEmpty ? roomId : fresh.roomId,
+            title: useFreshTitle ? freshTitle : title,
+            nick: freshNick.isEmpty ? nick : freshNick,
+            cover: freshCover.isEmpty ? cover : freshCover,
+            avatar: freshAvatar.isEmpty ? avatar : freshAvatar,
+            watching: fresh.isLive ? (freshWatching.isEmpty ? watching : freshWatching) : "",
+            area: freshArea.isEmpty ? area : freshArea,
+            status: fresh.status
+        )
+    }
 }
 
 enum StreamFormat: String, Codable {
@@ -100,12 +121,94 @@ struct PlayLine: Identifiable, Hashable {
     var format: StreamFormat
     var codec: String?
     var headers: [String: String]
+    var label: String = ""
+    var leaseDuration: TimeInterval? = nil
+
+    var displayLabel: String {
+        if !label.isEmpty { return label }
+        let formatText = format == .hls ? "HLS" : (format == .flv ? "FLV" : "流")
+        if let codec, !codec.isEmpty {
+            return "\(codec.uppercased()) · \(formatText)"
+        }
+        return formatText
+    }
 }
 
 struct PlayResolution {
     var quality: LiveQuality
     var appliedQualityName: String
     var lines: [PlayLine]
+}
+
+enum LatencyProfile: String, Codable, CaseIterable, Identifiable {
+    case ultraLow
+    case balanced
+    case smooth
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ultraLow: return "极速低延迟"
+        case .balanced: return "均衡低延迟"
+        case .smooth: return "弱网防抖"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .ultraLow: return "目标缓冲 0.55s，紧贴直播前沿，适合稳定宽带"
+        case .balanced: return "目标缓冲 0.85s，兼顾低延迟与抗抖动"
+        case .smooth: return "目标缓冲 1.35s，优先避免卡顿，适合无线/跨网观看"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .ultraLow: return "极速"
+        case .balanced: return "均衡"
+        case .smooth: return "防抖"
+        }
+    }
+}
+
+enum AppearanceMode: String, Codable, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+}
+
+struct PlaybackMetricsSnapshot: Equatable {
+    var codecLabel: String = "等待画面"
+    var formatLabel: String = "FLV"
+    var width: Int = 0
+    var height: Int = 0
+    var fps: Double = 0
+    var bitrateKbps: Double = 0
+    var bufferSeconds: Double = 0
+    var targetBufferSeconds: Double = 0
+    var reorderDelayMs: Int = 0
+    var playbackRate: Float = 1.0
+    var droppedFrames: Int = 0
+    var totalFrames: Int = 0
+    var firstFrameMs: Int? = nil
+    var isHardwareDecoded: Bool = true
+    var isCatchingUp: Bool = false
+
+    var resolutionText: String {
+        guard width > 0, height > 0 else { return "—" }
+        return "\(width)×\(height)"
+    }
 }
 
 enum SiteError: LocalizedError {
