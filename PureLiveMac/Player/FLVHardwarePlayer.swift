@@ -804,7 +804,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     private func tryPerformPreBufferedSnap(now: TimeInterval) -> Bool {
         guard let latestPTS = latestVideoPTSMs else { return false }
         let minTrailMs = Int64((syncController.effectiveTarget * 1000.0).rounded())
-        guard let kfIndex = videoQueue.lastIndex(where: { $0.isKeyframe && (latestPTS - $0.ptsMs) >= minTrailMs }) else {
+        guard let kfIndex = videoQueue.lastIndex(where: { $0.keyframe && (latestPTS - $0.ptsMs) >= minTrailMs }) else {
             return false
         }
         let kf = videoQueue.element(at: kfIndex)
