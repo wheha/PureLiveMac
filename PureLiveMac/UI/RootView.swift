@@ -281,6 +281,9 @@ struct RootView: View {
                         if let index = openedRooms.firstIndex(where: { $0.id == fresh.id }) {
                             openedRooms[index] = fresh
                         }
+                        if !fresh.isLive, !searching, case .platform = activeSection {
+                            rooms.removeAll { $0.id == fresh.id }
+                        }
                     },
                     onPiPChanged: { active in
                         if active {
@@ -545,10 +548,13 @@ struct RootView: View {
     }
 
     private var activeSubAreas: [LiveArea]? {
-        guard case .category(let category) = chip, category.children.count > 1 else {
+        guard case .category(let category) = chip else {
             return nil
         }
-        return category.children
+        let filtered = category.children.filter { area in
+            !(area.areaId == "0" || (platform == .douyin && area.areaId == category.id))
+        }
+        return filtered.count > 1 ? filtered : nil
     }
 
     private var sectionTitle: String {
@@ -759,10 +765,10 @@ struct RootView: View {
         let site = SiteRegistry.site(for: platform)
         switch chip {
         case .recommend:
-            return try await site.recommend(page: 1)
+            return (try await site.recommend(page: 1)).filter(\.isLive)
         case .category(let category):
             if let selectedArea {
-                return try await site.rooms(in: selectedArea, page: 1)
+                return (try await site.rooms(in: selectedArea, page: 1)).filter(\.isLive)
             }
             var areas = category.children
             if areas.isEmpty, platform == .douyu {
@@ -777,8 +783,11 @@ struct RootView: View {
                     }
                 }
             }
+            if let allArea = areas.first(where: { $0.areaId == "0" || (platform == .douyin && $0.areaId == category.id) }) {
+                return (try await site.rooms(in: allArea, page: 1)).filter(\.isLive)
+            }
             if areas.isEmpty {
-                return try await site.recommend(page: 1)
+                return (try await site.recommend(page: 1)).filter(\.isLive)
             }
             let targetAreas = Array(areas.prefix(4))
             let batches = await withTaskGroup(of: (Int, [LiveRoom]).self) { group in
@@ -797,13 +806,13 @@ struct RootView: View {
             var merged: [LiveRoom] = []
             var seen = Set<String>()
             for batch in batches {
-                for room in batch where seen.insert(room.id).inserted {
+                for room in batch where room.isLive && seen.insert(room.id).inserted {
                     merged.append(room)
                 }
                 if merged.count >= 36 { break }
             }
             if merged.isEmpty, let first = areas.first {
-                return try await site.rooms(in: first, page: 1)
+                return (try await site.rooms(in: first, page: 1)).filter(\.isLive)
             }
             return merged
         }
@@ -834,7 +843,7 @@ struct RootView: View {
             }
             return all
         }
-        rooms = results
+        rooms = results.filter(\.isLive) + results.filter { !$0.isLive }
         if results.isEmpty {
             errorText = "没有搜到与「\(keyword)」相关的直播间"
         }

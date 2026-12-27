@@ -4,11 +4,14 @@ final class BilibiliSite: LiveSite {
     let platform: LivePlatform = .bilibili
 
     private let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+    private let stateLock = NSLock()
     private var buvid3 = ""
     private var buvid4 = ""
     private var imgKey = ""
     private var subKey = ""
     private var wbiUpdatedAt: Date?
+    private var accessId = ""
+    private var accessIdUpdatedAt: Date?
 
     private let mixinTable = [
         46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
@@ -45,29 +48,36 @@ final class BilibiliSite: LiveSite {
             query: ["areaId": "0", "sort": "online", "pageSize": "30", "page": "\(page)"],
             headers: try await headers()
         )
-        return JSONBox.array(JSONBox.dict(json)["data"]).map(roomFromList)
+        return Self.parseAreaRooms(from: JSONBox.array(JSONBox.dict(json)["data"]), appendThumbSuffix: false)
     }
 
     func rooms(in area: LiveArea, page: Int) async throws -> [LiveRoom] {
         let base = "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList"
-        let unsigned = "\(base)?platform=web&parent_area_id=\(area.areaType)&area_id=\(area.areaId)&sort_type=online&page=\(page)"
-        let signed = try await wbiSign(unsigned)
-        let json = try await HTTPClient.getJSON(base, query: signed, headers: try await headers())
-        let list = JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["list"])
-        return list.map { item in
-            let row = JSONBox.dict(item)
-            return LiveRoom(
-                platform: .bilibili,
-                roomId: JSONBox.string(row["roomid"]),
-                title: JSONBox.string(row["title"]),
-                nick: JSONBox.string(row["uname"]),
-                cover: JSONBox.string(row["cover"]) + "@400w.jpg",
-                avatar: JSONBox.string(row["face"]),
-                watching: JSONBox.string(row["online"]),
-                area: JSONBox.string(row["area_name"]),
-                status: .live
-            )
+        for attempt in 0..<2 {
+            let force = attempt > 0
+            let webId = (try? await fetchAccessId(forceRefresh: force)) ?? ""
+            var params: [String: String] = [
+                "platform": "web",
+                "parent_area_id": area.areaType,
+                "area_id": area.areaId,
+                "sort_type": "online",
+                "page": "\(page)",
+            ]
+            if !webId.isEmpty {
+                params["w_webid"] = webId
+            }
+            let url = try await signedURL(base: base, params: params, forceRefresh: force)
+            let json = try await HTTPClient.getJSON(url, headers: try await headers())
+            let root = JSONBox.dict(json)
+            let code = JSONBox.int(root["code"]) ?? -1
+            if code == 0 {
+                let list = JSONBox.array(JSONBox.dict(root["data"])["list"])
+                return Self.parseAreaRooms(from: list, appendThumbSuffix: true)
+            }
+            if attempt == 0 { continue }
+            throw SiteError.message("哔哩哔哩分区加载失败（code \(code)）")
         }
+        throw SiteError.message("哔哩哔哩分区加载失败")
     }
 
     func search(_ keyword: String, page: Int) async throws -> [LiveRoom] {
@@ -173,11 +183,15 @@ final class BilibiliSite: LiveSite {
     }
 
     func resetSession() {
-        buvid3 = ""
-        buvid4 = ""
-        imgKey = ""
-        subKey = ""
-        wbiUpdatedAt = nil
+        withStateLock {
+            buvid3 = ""
+            buvid4 = ""
+            imgKey = ""
+            subKey = ""
+            wbiUpdatedAt = nil
+            accessId = ""
+            accessIdUpdatedAt = nil
+        }
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {
@@ -298,28 +312,99 @@ final class BilibiliSite: LiveSite {
         return playurl
     }
 
+    static func extractAccessId(from html: String) -> String? {
+        let patterns = [
+            #""access_id"\s*:\s*"([^"]+)""#,
+            #"\\"access_id\\"\s*:\s*\\"(.*?)\\""#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(html.startIndex..<html.endIndex, in: html)
+            guard let match = regex.firstMatch(in: html, range: range),
+                  match.numberOfRanges > 1,
+                  let capture = Range(match.range(at: 1), in: html) else {
+                continue
+            }
+            let cleaned = html[capture].replacingOccurrences(of: "\\", with: "")
+            if !cleaned.isEmpty { return cleaned }
+        }
+        return nil
+    }
+
+    static func wbiEncode(_ value: String) -> String {
+        let filtered = value.filter { !"!'()*".contains($0) }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+        return filtered.addingPercentEncoding(withAllowedCharacters: allowed) ?? filtered
+    }
+
+    static func parseAreaRooms(from list: [Any], appendThumbSuffix: Bool) -> [LiveRoom] {
+        list.compactMap { item -> LiveRoom? in
+            let row = JSONBox.dict(item)
+            let roomId = JSONBox.string(row["roomid"])
+            guard !roomId.isEmpty else { return nil }
+            if row["live_status"] != nil, JSONBox.int(row["live_status"]) != 1 {
+                return nil
+            }
+            let coverRaw = JSONBox.string(row["cover"])
+            let cover: String
+            if appendThumbSuffix, !coverRaw.isEmpty, !coverRaw.contains("@") {
+                cover = coverRaw + "@400w.jpg"
+            } else {
+                cover = coverRaw
+            }
+            return LiveRoom(
+                platform: .bilibili,
+                roomId: roomId,
+                title: JSONBox.string(row["title"]),
+                nick: JSONBox.string(row["uname"]),
+                cover: cover,
+                avatar: JSONBox.string(row["face"]),
+                watching: JSONBox.string(row["online"]),
+                area: JSONBox.string(row["area_name"]),
+                status: .live
+            )
+        }
+    }
+
+    private func withStateLock<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body()
+    }
+
     private func roomInfo(_ roomId: String) async throws -> [String: Any] {
         let base = "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom"
-        let signed = try await wbiSign("\(base)?room_id=\(roomId)")
-        let json = try await HTTPClient.getJSON(base, query: signed, headers: try await headers())
-        let root = JSONBox.dict(json)
-        guard JSONBox.int(root["code"]) == 0 else {
-            throw SiteError.message("哔哩哔哩房间信息失败")
+        var lastCode = -1
+        for attempt in 0..<2 {
+            let url = try await signedURL(base: base, params: ["room_id": roomId], forceRefresh: attempt > 0)
+            let json = try await HTTPClient.getJSON(url, headers: try await headers())
+            let root = JSONBox.dict(json)
+            let code = JSONBox.int(root["code"]) ?? -1
+            if code == 0 {
+                return JSONBox.dict(root["data"])
+            }
+            lastCode = code
         }
-        return JSONBox.dict(root["data"])
+        throw SiteError.message("哔哩哔哩房间信息失败（code \(lastCode)）")
     }
 
     private func headers() async throws -> [String: String] {
-        if buvid3.isEmpty {
+        var cached = withStateLock { (buvid3, buvid4) }
+        if cached.0.isEmpty {
             let json = try await HTTPClient.getJSON(
                 "https://api.bilibili.com/x/frontend/finger/spi",
                 headers: ["User-Agent": userAgent, "Referer": "https://live.bilibili.com/"]
             )
             let data = JSONBox.dict(JSONBox.dict(json)["data"])
-            buvid3 = JSONBox.string(data["b_3"])
-            buvid4 = JSONBox.string(data["b_4"])
+            let b3 = JSONBox.string(data["b_3"])
+            let b4 = JSONBox.string(data["b_4"])
+            withStateLock {
+                buvid3 = b3
+                buvid4 = b4
+            }
+            cached = (b3, b4)
         }
-        let anonymous = "buvid3=\(buvid3);buvid4=\(buvid4);"
+        let anonymous = "buvid3=\(cached.0);buvid4=\(cached.1);"
         let cookie = CookieSupport.merge(anonymous, AccountStore.shared.cookie(for: .bilibili))
         return [
             "User-Agent": userAgent,
@@ -328,29 +413,70 @@ final class BilibiliSite: LiveSite {
         ]
     }
 
-    private func wbiSign(_ url: String) async throws -> [String: String] {
-        try await refreshWBIIfNeeded()
-        let mixin = String(mixinTable.map { Array(imgKey + subKey)[$0] }.prefix(32))
-        var params = URLComponents(string: url)?.queryItems?.reduce(into: [String: String]()) { result, item in
-            result[item.name] = item.value ?? ""
-        } ?? [:]
-        params["wts"] = "\(Int(Date().timeIntervalSince1970))"
-        let filtered = params.keys.sorted().map { key -> String in
-            let value = params[key]!.filter { !"!'()*".contains($0) }
-            let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
-            return "\(key)=\(encoded)"
-        }.joined(separator: "&")
-        params["w_rid"] = Hashing.md5(filtered + mixin)
-        return params
+    private func fetchAccessId(forceRefresh: Bool = false) async throws -> String {
+        if !forceRefresh {
+            let cached = withStateLock { () -> String? in
+                guard !accessId.isEmpty,
+                      let updatedAt = accessIdUpdatedAt,
+                      Date().timeIntervalSince(updatedAt) < 6 * 3600 else {
+                    return nil
+                }
+                return accessId
+            }
+            if let cached { return cached }
+        }
+        let html = try await HTTPClient.getText("https://live.bilibili.com/lol", headers: try await headers())
+        guard let extracted = Self.extractAccessId(from: html) else {
+            return ""
+        }
+        withStateLock {
+            accessId = extracted
+            accessIdUpdatedAt = Date()
+        }
+        return extracted
     }
 
-    private func refreshWBIIfNeeded() async throws {
-        if !imgKey.isEmpty, let wbiUpdatedAt, Date().timeIntervalSince(wbiUpdatedAt) < 6 * 3600 { return }
+    private func signedURL(base: String, params inputParams: [String: String], forceRefresh: Bool = false) async throws -> String {
+        let keys = try await refreshWBIIfNeeded(forceRefresh: forceRefresh)
+        let combined = Array(keys.imgKey + keys.subKey)
+        guard combined.count >= 64 else {
+            throw SiteError.message("哔哩哔哩 WBI 密钥无效")
+        }
+        let mixin = String(mixinTable.map { combined[$0] }.prefix(32))
+        var params = inputParams
+        params["wts"] = "\(Int(Date().timeIntervalSince1970))"
+        let encodedQuery = params.keys.sorted().map { key in
+            "\(key)=\(Self.wbiEncode(params[key] ?? ""))"
+        }.joined(separator: "&")
+        let wRid = Hashing.md5(encodedQuery + mixin)
+        return "\(base)?\(encodedQuery)&w_rid=\(wRid)"
+    }
+
+    private func refreshWBIIfNeeded(forceRefresh: Bool) async throws -> (imgKey: String, subKey: String) {
+        if !forceRefresh {
+            let cached = withStateLock { () -> (String, String)? in
+                guard !imgKey.isEmpty, !subKey.isEmpty,
+                      let updatedAt = wbiUpdatedAt,
+                      Date().timeIntervalSince(updatedAt) < 6 * 3600 else {
+                    return nil
+                }
+                return (imgKey, subKey)
+            }
+            if let cached { return cached }
+        }
         let json = try await HTTPClient.getJSON("https://api.bilibili.com/x/web-interface/nav", headers: try await headers())
         let wbi = JSONBox.dict(JSONBox.dict(JSONBox.dict(json)["data"])["wbi_img"])
-        imgKey = keyName(JSONBox.string(wbi["img_url"]))
-        subKey = keyName(JSONBox.string(wbi["sub_url"]))
-        wbiUpdatedAt = Date()
+        let freshImg = keyName(JSONBox.string(wbi["img_url"]))
+        let freshSub = keyName(JSONBox.string(wbi["sub_url"]))
+        guard freshImg.count + freshSub.count >= 64 else {
+            throw SiteError.message("哔哩哔哩 WBI 密钥无效")
+        }
+        withStateLock {
+            imgKey = freshImg
+            subKey = freshSub
+            wbiUpdatedAt = Date()
+        }
+        return (freshImg, freshSub)
     }
 
     private func keyName(_ url: String) -> String {
@@ -388,21 +514,6 @@ final class BilibiliSite: LiveSite {
         if format == "flv" || lowered.contains(".flv") { return .flv }
         if format == "hls" || format == "fmp4" || lowered.contains(".m3u8") { return .hls }
         return .other
-    }
-
-    private func roomFromList(_ item: Any) -> LiveRoom {
-        let row = JSONBox.dict(item)
-        return LiveRoom(
-            platform: .bilibili,
-            roomId: JSONBox.string(row["roomid"]),
-            title: JSONBox.string(row["title"]),
-            nick: JSONBox.string(row["uname"]),
-            cover: JSONBox.string(row["cover"]),
-            avatar: JSONBox.string(row["face"]),
-            watching: JSONBox.string(row["online"]),
-            area: JSONBox.string(row["area_name"]),
-            status: .live
-        )
     }
 
     private func bilibiliQualityName(_ qn: Int) -> String {

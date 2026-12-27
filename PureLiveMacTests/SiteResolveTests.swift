@@ -81,4 +81,37 @@ final class SiteResolveTests: XCTestCase {
         let rooms = try await site.rooms(in: area, page: 1)
         XCTAssertFalse(rooms.isEmpty, "斗鱼子分区下应能加载到直播间")
     }
+
+    func testBilibiliCategoriesAndAreaRoomsLoad() async throws {
+        let site = BilibiliSite()
+        let categories = try await site.categories()
+        let parent = try XCTUnwrap(categories.first(where: { $0.children.contains(where: { $0.areaId != "0" }) }), "B 站应返回带子分区的分类")
+        let allArea = parent.children.first(where: { $0.areaId == "0" })
+            ?? LiveArea(platform: .bilibili, areaId: "0", areaType: parent.id, areaName: "全部", typeName: parent.name)
+        let childArea = try XCTUnwrap(parent.children.first(where: { $0.areaId != "0" }))
+
+        let allRooms = try await site.rooms(in: allArea, page: 1)
+        XCTAssertFalse(allRooms.isEmpty, "B 站大分区(\(parent.name))应能加载到直播间")
+        XCTAssertTrue(allRooms.allSatisfy(\.isLive))
+
+        let childRooms = try await site.rooms(in: childArea, page: 1)
+        XCTAssertFalse(childRooms.isEmpty, "B 站子分区(\(childArea.areaName))应能加载到直播间")
+        XCTAssertTrue(childRooms.allSatisfy(\.isLive))
+    }
+
+    func testDouyuRecommendExcludesVideoLoopRooms() async throws {
+        let site = DouyuSite()
+        let rooms = try await site.recommend(page: 1)
+        XCTAssertFalse(rooms.isEmpty, "斗鱼推荐列表不应为空")
+        XCTAssertTrue(rooms.allSatisfy(\.isLive))
+
+        let sample = Array(rooms.prefix(5))
+        var liveCount = 0
+        for room in sample {
+            if let detail = try? await site.detail(for: room), detail.isLive {
+                liveCount += 1
+            }
+        }
+        XCTAssertGreaterThanOrEqual(liveCount, 4, "斗鱼推荐前 5 个房间中至少应有 4 个正在开播，实际为 \(liveCount)/\(sample.count)")
+    }
 }

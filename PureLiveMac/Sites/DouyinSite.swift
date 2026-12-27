@@ -342,6 +342,8 @@ final class DouyinSite: LiveSite {
             }
             let before = String(text[previousEnd..<matchRange.lowerBound])
             let after = String(text[matchRange.upperBound..<nextStart])
+            let statusMatch = lastCapture(before, pattern: #""status":(\d+)"#) ?? firstCapture(after, pattern: #""status":(\d+)"#)
+            if statusMatch == "4" { continue }
             let title = lastCapture(before, pattern: #""title":"([^"]+)""#) ?? roomId
             let nick = lastCapture(before, pattern: #""nickname":"([^"]+)""#) ?? ""
             let watching = lastCapture(before, pattern: #""user_count_str":"([^"]+)""#) ?? ""
@@ -368,9 +370,11 @@ final class DouyinSite: LiveSite {
 
     private func roomFromFeed(_ item: Any) -> LiveRoom? {
         let envelope = JSONBox.dict(item)
+        if let roomStatus = JSONBox.int(envelope["room_status"]), roomStatus != 0 { return nil }
         let embedded = decodeEmbedded(envelope["data"])
         let room = [embedded, JSONBox.dict(envelope["room"]), envelope].first { looksLikeRoom($0) } ?? [:]
         guard !room.isEmpty else { return nil }
+        if let status = JSONBox.int(room["status"]), status == 4 { return nil }
         let owner = JSONBox.dict(room["owner"]).isEmpty ? JSONBox.dict(envelope["owner"]) : JSONBox.dict(room["owner"])
         let roomId = firstText([envelope["web_rid"], owner["web_rid"], room["web_rid"], room["id_str"]])
         guard !roomId.isEmpty else { return nil }

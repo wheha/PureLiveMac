@@ -167,4 +167,62 @@ final class LiveSyncControllerTests: XCTestCase {
         XCTAssertEqual(DouyuSite.leaseDuration(for: patched), 255)
         XCTAssertNil(DouyuSite.leaseDuration(for: "https://hdltct.douyucdn.cn/live/1.flv?wsAuth=abc"))
     }
+
+    func testBilibiliAccessIdExtractionAndWBIEncoding() {
+        let plainHTML = #"window.__data = {"access_id":"eyJ.a+b/c="};"#
+        XCTAssertEqual(BilibiliSite.extractAccessId(from: plainHTML), "eyJ.a+b/c=")
+
+        let escapedHTML = #"{\"access_id\":\"eyJ.a\/b=\"}"#
+        XCTAssertEqual(BilibiliSite.extractAccessId(from: escapedHTML), "eyJ.a/b=")
+
+        XCTAssertNil(BilibiliSite.extractAccessId(from: "<html><body>no id</body></html>"))
+        XCTAssertEqual(BilibiliSite.wbiEncode("a+b/c=d!e'f(g)h*i"), "a%2Bb%2Fc%3Ddefghi")
+    }
+
+    func testBilibiliAreaRoomsFiltersNonLiveStatus() {
+        let list: [[String: Any]] = [
+            ["roomid": 101, "title": "live1", "uname": "u1", "cover": "https://i0.hdslb.com/a.jpg", "face": "", "online": 10, "area_name": "LOL", "live_status": 1],
+            ["roomid": 102, "title": "omitted", "uname": "u2", "cover": "https://i0.hdslb.com/b.jpg@400w.jpg", "face": "", "online": 20, "area_name": "LOL"],
+            ["roomid": 103, "title": "offline", "uname": "u3", "cover": "https://i0.hdslb.com/c.jpg", "face": "", "online": 30, "area_name": "LOL", "live_status": 0],
+            ["roomid": 104, "title": "carousel", "uname": "u4", "cover": "https://i0.hdslb.com/d.jpg", "face": "", "online": 40, "area_name": "LOL", "live_status": 2],
+            ["roomid": "", "title": "empty", "uname": "u5", "cover": "", "face": "", "online": 5, "area_name": "LOL", "live_status": 1],
+        ]
+        let rooms = BilibiliSite.parseAreaRooms(from: list, appendThumbSuffix: true)
+        XCTAssertEqual(rooms.map(\.roomId), ["101", "102"])
+        XCTAssertEqual(rooms[0].cover, "https://i0.hdslb.com/a.jpg@400w.jpg")
+        XCTAssertEqual(rooms[1].cover, "https://i0.hdslb.com/b.jpg@400w.jpg")
+    }
+
+    func testDouyuBrowseRoomsFiltersVideoLoopAndReplayMarkers() {
+        let list: [[String: Any]] = [
+            ["type": 1, "rid": 1, "rn": "allpage-live-0", "nn": "a", "rsst": 0, "rst": 0],
+            ["type": 1, "rid": 2, "rn": "allpage-live-3006", "nn": "b", "rsst": 3006, "rst": 3],
+            ["type": 1, "rid": 3, "rn": "allpage-replay-3005", "nn": "c", "rsst": 3005, "rst": 3],
+            ["type": 1, "rid": 4, "rn": "mixlist-replay-rst3", "nn": "d", "rst": 3],
+            ["type": 1, "rid": 5, "rn": "explicit-videoloop", "nn": "e", "videoLoop": 1, "rsst": 0, "rst": 0],
+            ["type": 1, "rid": 6, "rn": "explicit-offline", "nn": "f", "show_status": 2, "rsst": 0, "rst": 0],
+            ["type": 2, "rid": 7, "rn": "non-room", "nn": "g", "rsst": 0, "rst": 0],
+        ]
+        let rooms = DouyuSite.parseBrowseRooms(from: list)
+        XCTAssertEqual(rooms.map(\.roomId), ["1", "2"])
+    }
+
+    func testHuyaBrowseRoomsFiltersReplayAndOfflineItems() {
+        let list: [[String: Any]] = [
+            ["profileRoom": "10", "introduction": "live", "nick": "a", "screenshot": "https://img.huya.com/1.jpg", "totalCount": "100", "gameFullName": "LOL"],
+            ["profileRoom": "11", "introduction": "replay-bool", "nick": "b", "isReplay": true, "screenshot": "", "totalCount": "50", "gameFullName": "LOL"],
+            ["profileRoom": "12", "introduction": "offline", "nick": "c", "gameLiveOn": 0, "screenshot": "", "totalCount": "50", "gameFullName": "LOL"],
+            ["profileRoom": "13", "introduction": "tag-replay", "nick": "d", "recommendTagName": "重播", "screenshot": "", "totalCount": "50", "gameFullName": "LOL"],
+        ]
+        let rooms = HuyaSite.parseBrowseRooms(from: list)
+        XCTAssertEqual(rooms.map(\.roomId), ["10"])
+        XCTAssertEqual(rooms[0].cover, "https://img.huya.com/1.jpg?x-oss-process=style/w338_h190&")
+    }
+
+    func testCarouselStatusIsNotLive() {
+        let carousel = LiveRoom(platform: .bilibili, roomId: "1", title: "轮播", nick: "u", cover: "", avatar: "", watching: "0", area: "", status: .carousel)
+        let live = LiveRoom(platform: .bilibili, roomId: "2", title: "直播", nick: "u", cover: "", avatar: "", watching: "1", area: "", status: .live)
+        XCTAssertFalse(carousel.isLive)
+        XCTAssertTrue(live.isLive)
+    }
 }

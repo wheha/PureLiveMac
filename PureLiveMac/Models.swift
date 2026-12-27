@@ -77,7 +77,7 @@ struct LiveRoom: Identifiable, Hashable, Codable {
     var area: String
     var status: LiveStatus
 
-    var isLive: Bool { status == .live || status == .carousel }
+    var isLive: Bool { status == .live }
 }
 
 enum StreamFormat: String, Codable {

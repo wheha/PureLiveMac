@@ -161,14 +161,31 @@ final class HuyaSite: LiveSite {
             headers: ["User-Agent": mobileUA, "Referer": "https://www.huya.com/", "Origin": "https://www.huya.com"]
         )
         let json = try JSONSerialization.jsonObject(with: Data(text.utf8))
-        return JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["datas"]).map { item in
+        return Self.parseBrowseRooms(from: JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["datas"]))
+    }
+
+    static func parseBrowseRooms(from list: [Any]) -> [LiveRoom] {
+        let replayTags: Set<String> = ["重播", "录播", "轮播"]
+        return list.compactMap { item -> LiveRoom? in
             let row = JSONBox.dict(item)
+            let roomId = JSONBox.string(row["profileRoom"])
+            guard !roomId.isEmpty else { return nil }
+            if JSONBox.string(row["isReplay"]) == "1" || (row["isReplay"] as? Bool) == true {
+                return nil
+            }
+            if let liveOn = JSONBox.int(row["gameLiveOn"]), liveOn != 1 {
+                return nil
+            }
+            let tag = JSONBox.string(row["recommendTagName"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if replayTags.contains(tag) {
+                return nil
+            }
             var cover = JSONBox.string(row["screenshot"])
-            if !cover.contains("?") { cover += "?x-oss-process=style/w338_h190&" }
+            if !cover.isEmpty, !cover.contains("?") { cover += "?x-oss-process=style/w338_h190&" }
             let title = JSONBox.string(row["introduction"])
             return LiveRoom(
                 platform: .huya,
-                roomId: JSONBox.string(row["profileRoom"]),
+                roomId: roomId,
                 title: title.isEmpty ? JSONBox.string(row["roomName"]) : title,
                 nick: JSONBox.string(row["nick"]),
                 cover: cover,

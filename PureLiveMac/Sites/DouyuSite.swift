@@ -70,7 +70,7 @@ final class DouyuSite: LiveSite {
             "https://www.douyu.com/japi/weblist/apinc/allpage/6/\(page)",
             headers: headers()
         )
-        return rooms(from: JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["rl"]))
+        return Self.parseBrowseRooms(from: JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["rl"]))
     }
 
     func rooms(in area: LiveArea, page: Int) async throws -> [LiveRoom] {
@@ -78,7 +78,7 @@ final class DouyuSite: LiveSite {
             "https://www.douyu.com/gapi/rkc/directory/mixList/2_\(area.areaId)/\(page)",
             headers: headers()
         )
-        return rooms(from: JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["rl"]))
+        return Self.parseBrowseRooms(from: JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["rl"]))
     }
 
     func search(_ keyword: String, page: Int) async throws -> [LiveRoom] {
@@ -393,14 +393,29 @@ final class DouyuSite: LiveSite {
         return nil
     }
 
-    private func rooms(from list: [Any]) -> [LiveRoom] {
-        list.compactMap { item in
+    static func parseBrowseRooms(from list: [Any]) -> [LiveRoom] {
+        list.compactMap { item -> LiveRoom? in
             let row = JSONBox.dict(item)
             guard JSONBox.int(row["type"]) == 1 else { return nil }
+            let roomId = JSONBox.string(row["rid"])
+            guard !roomId.isEmpty else { return nil }
+            if row["videoLoop"] != nil, JSONBox.int(row["videoLoop"]) == 1 {
+                return nil
+            }
+            if row["show_status"] != nil, JSONBox.int(row["show_status"]) != 1 {
+                return nil
+            }
+            if let rsst = JSONBox.int(row["rsst"]) {
+                // allpage marks videoLoop == 1 replay rooms with rsst == 3005; rsst 0 and 3006 remain live.
+                guard rsst != 3005 else { return nil }
+            } else {
+                // mixList category responses omit rsst and mark videoLoop == 1 rooms with rst == 3.
+                guard JSONBox.int(row["rst"]) != 3 else { return nil }
+            }
             let avatar = JSONBox.string(row["av"])
             return LiveRoom(
                 platform: .douyu,
-                roomId: JSONBox.string(row["rid"]),
+                roomId: roomId,
                 title: JSONBox.string(row["rn"]),
                 nick: JSONBox.string(row["nn"]),
                 cover: JSONBox.string(row["rs16"]),
