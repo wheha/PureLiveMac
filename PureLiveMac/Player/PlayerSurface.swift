@@ -10,6 +10,11 @@ struct PlayerPointerActivityFilter {
     private var lastLocation: CGPoint?
     private var lastEmitTime: TimeInterval?
 
+    init(minMoveDistance: CGFloat = 2.0, activeThrottleInterval: TimeInterval = 0.40) {
+        self.minMoveDistance = minMoveDistance
+        self.activeThrottleInterval = activeThrottleInterval
+    }
+
     mutating func shouldEmitMove(at location: CGPoint, controlsVisible: Bool, now: TimeInterval) -> Bool {
         if let lastLocation {
             let dx = location.x - lastLocation.x
