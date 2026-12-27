@@ -1,6 +1,5 @@
 import Combine
 import Foundation
-import Security
 
 struct PlatformAccount: Codable, Equatable {
     var platform: LivePlatform
@@ -28,38 +27,75 @@ final class MemoryAccountStorage: AccountPersisting {
     }
 }
 
-final class KeychainAccountStorage: AccountPersisting {
-    private let service = "app.purelive.mac.accounts"
-    private let account = "platform-sessions"
+final class FileAccountStorage: AccountPersisting {
+    let fileURL: URL
+    private let fileManager: FileManager
+
+    init(fileURL: URL? = nil, fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.fileURL = base
+                .appendingPathComponent("PureLiveMac", isDirectory: true)
+                .appendingPathComponent("accounts.json")
+        }
+    }
 
     func load() -> [LivePlatform: PlatformAccount] {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return [:] }
+        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
         let decoded = (try? JSONDecoder().decode([PlatformAccount].self, from: data)) ?? []
         return Dictionary(uniqueKeysWithValues: decoded.map { ($0.platform, $0) })
     }
 
     func save(_ accounts: [LivePlatform: PlatformAccount]) {
-        let payload = (try? JSONEncoder().encode(Array(accounts.values))) ?? Data()
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        guard !accounts.isEmpty else { return }
-        var add = query
-        add[kSecValueData as String] = payload
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        if accounts.isEmpty {
+            if fileManager.fileExists(atPath: fileURL.path) {
+                try? fileManager.removeItem(at: fileURL)
+            }
+            return
+        }
+
+        let dir = fileURL.deletingLastPathComponent()
+        do {
+            try fileManager.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+
+            let payload = try JSONEncoder().encode(Array(accounts.values))
+            let tmpURL = dir.appendingPathComponent(".accounts.\(UUID().uuidString).tmp")
+            let created = fileManager.createFile(
+                atPath: tmpURL.path,
+                contents: payload,
+                attributes: [.posixPermissions: 0o600]
+            )
+            guard created else { return }
+
+            var targetURL = fileURL
+            if fileManager.fileExists(atPath: fileURL.path) {
+                if let replaced = try fileManager.replaceItemAt(fileURL, withItemAt: tmpURL) {
+                    targetURL = replaced
+                }
+            } else {
+                try fileManager.moveItem(at: tmpURL, to: fileURL)
+            }
+
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? targetURL.setResourceValues(values)
+        } catch {
+            if let contents = try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                for url in contents where url.lastPathComponent.hasPrefix(".accounts.") && url.pathExtension == "tmp" {
+                    try? fileManager.removeItem(at: url)
+                }
+            }
+        }
     }
 }
 
@@ -71,7 +107,7 @@ final class AccountStore: ObservableObject {
     private let storage: AccountPersisting
     private let lock = NSLock()
 
-    init(storage: AccountPersisting = KeychainAccountStorage()) {
+    init(storage: AccountPersisting = FileAccountStorage()) {
         self.storage = storage
         self.accounts = storage.load()
     }

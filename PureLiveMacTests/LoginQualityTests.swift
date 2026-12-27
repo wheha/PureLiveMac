@@ -130,6 +130,63 @@ final class LoginQualityTests: XCTestCase {
         XCTAssertEqual(QualityPolicy.highestPlayable(in: qualities)?.id, "origin")
     }
 
+    func testFileAccountStoragePersistsWithPrivatePermissionsAndDeletesOnEmpty() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("PureLiveMacAccountTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("accounts.json")
+        let storage = FileAccountStorage(fileURL: fileURL, fileManager: fm)
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let saved: [LivePlatform: PlatformAccount] = [
+            .bilibili: PlatformAccount(
+                platform: .bilibili,
+                cookie: "SESSDATA=local-fixture; DedeUserID=99",
+                displayName: "本地测试",
+                loggedInAt: now
+            )
+        ]
+
+        storage.save(saved)
+        XCTAssertTrue(fm.fileExists(atPath: fileURL.path))
+
+        let dirAttrs = try fm.attributesOfItem(atPath: tempDir.path)
+        let dirPerm = (dirAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(dirPerm, 0o700)
+
+        let fileAttrs = try fm.attributesOfItem(atPath: fileURL.path)
+        let filePerm = (fileAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(filePerm, 0o600)
+
+        let resourceValues = try fileURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(resourceValues.isExcludedFromBackup, true)
+
+        let loaded = storage.load()
+        XCTAssertEqual(loaded[.bilibili], saved[.bilibili])
+
+        // Overwrite with updated account and ensure atomic replacement preserves 0600.
+        let updated: [LivePlatform: PlatformAccount] = [
+            .huya: PlatformAccount(
+                platform: .huya,
+                cookie: "yyuid=12345",
+                displayName: "虎牙测试",
+                loggedInAt: now
+            )
+        ]
+        storage.save(updated)
+        let reloaded = storage.load()
+        XCTAssertNil(reloaded[.bilibili])
+        XCTAssertEqual(reloaded[.huya], updated[.huya])
+        let updatedAttrs = try fm.attributesOfItem(atPath: fileURL.path)
+        XCTAssertEqual((updatedAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+
+        // Saving empty dictionary deletes the credentials file.
+        storage.save([:])
+        XCTAssertFalse(fm.fileExists(atPath: fileURL.path))
+        XCTAssertTrue(storage.load().isEmpty)
+    }
+
     func testUnloggedLiveResolveStillReturnsPlayableBilibiliLine() async throws {
         let site = BilibiliSite()
         let rooms = try await site.recommend(page: 1)
