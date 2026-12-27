@@ -11,12 +11,18 @@ final class DouyuSite: LiveSite {
     private var encryptionFetchedAt = 0
 
     func categories() async throws -> [LiveCategory] {
-        let json = try await HTTPClient.getJSON("https://m.douyu.com/api/cate/list", headers: headers())
+        let mobileHeaders = [
+            "Accept": "application/json, text/plain, */*",
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        ]
+        let json = try await HTTPClient.getJSON("https://m.douyu.com/api/cate/list", headers: mobileHeaders)
         let data = JSONBox.dict(JSONBox.dict(json)["data"])
         let children = JSONBox.array(data["cate2Info"])
-        return JSONBox.array(data["cate1Info"]).map { item in
+        var categories = JSONBox.array(data["cate1Info"]).compactMap { item -> LiveCategory? in
             let row = JSONBox.dict(item)
             let parentId = JSONBox.string(row["cate1Id"])
+            let parentName = JSONBox.string(row["cate1Name"])
+            guard !parentId.isEmpty, !parentName.isEmpty else { return nil }
             let areas = children.compactMap { child -> LiveArea? in
                 let area = JSONBox.dict(child)
                 guard JSONBox.string(area["cate1Id"]) == parentId else { return nil }
@@ -25,10 +31,38 @@ final class DouyuSite: LiveSite {
                     areaId: JSONBox.string(area["cate2Id"]),
                     areaType: parentId,
                     areaName: JSONBox.string(area["cate2Name"]),
-                    typeName: JSONBox.string(row["cate1Name"])
+                    typeName: parentName
                 )
             }
-            return LiveCategory(id: parentId, name: JSONBox.string(row["cate1Name"]), platform: .douyu, children: areas)
+            return LiveCategory(id: parentId, name: parentName, platform: .douyu, children: areas)
+        }
+        categories.sort { (Int($0.id) ?? Int.max) < (Int($1.id) ?? Int.max) }
+        return categories
+    }
+
+    func fetchSubCategories(for category: LiveCategory) async -> [LiveArea] {
+        let json = try? await HTTPClient.getJSON(
+            "https://www.douyu.com/japi/weblist/apinc/getC2List",
+            query: [
+                "shortName": category.name,
+                "customClassId": category.id,
+                "offset": "0",
+                "limit": "200",
+            ],
+            headers: headers()
+        )
+        return JSONBox.array(JSONBox.dict(JSONBox.dict(json)["data"])["list"]).compactMap { item in
+            let row = JSONBox.dict(item)
+            let areaId = JSONBox.string(row["cid2"])
+            let areaName = JSONBox.string(row["cname2"])
+            guard !areaId.isEmpty, !areaName.isEmpty else { return nil }
+            return LiveArea(
+                platform: .douyu,
+                areaId: areaId,
+                areaType: category.id,
+                areaName: areaName,
+                typeName: category.name
+            )
         }
     }
 

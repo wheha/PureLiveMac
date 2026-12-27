@@ -6,6 +6,7 @@ struct PlayerPage: View {
     var isActive: Bool = true
     var onBack: () -> Void
     var onDetail: ((LiveRoom) -> Void)? = nil
+    var onPiPChanged: ((Bool) -> Void)? = nil
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var accounts: AccountStore
@@ -32,6 +33,7 @@ struct PlayerPage: View {
 
             PlayerSurface(
                 session: session,
+                isInteractive: isActive,
                 onPointerActivity: {
                     if isActive { revealControls() }
                 },
@@ -44,11 +46,11 @@ struct PlayerPage: View {
             if isActive && session.pipManager.isPiPActive {
                 VStack(spacing: 12) {
                     Image(systemName: "pip.fill")
-                        .font(.system(size: 36, weight: .light))
+                        .font(.system(size: 34, weight: .light))
                         .foregroundStyle(.white.opacity(0.65))
                     Text("正在画中画中播放")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
                     Button("返回主窗口") {
                         session.pipManager.stopPiP()
                     }
@@ -56,33 +58,34 @@ struct PlayerPage: View {
                     .controlSize(.small)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.82))
+                .background(Color.black.opacity(0.84))
+                .environment(\.colorScheme, .dark)
             }
 
             if isActive && loading {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
-                        .tint(.white)
                     Text("正在获取最高画质")
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(.white.opacity(0.9))
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
                 .background {
                     VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                        .environment(\.colorScheme, .dark)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
                 )
+                .environment(\.colorScheme, .dark)
+                .tint(.white)
             } else if isActive, let error = errorText ?? session.errorText {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 26))
+                        .font(.system(size: 24))
                         .foregroundStyle(.yellow.opacity(0.9))
                     Text(error)
                         .font(.system(size: 13.5, weight: .medium))
@@ -93,22 +96,20 @@ struct PlayerPage: View {
                             Task { await start() }
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
                         Button("返回选台", action: leave)
                             .buttonStyle(.bordered)
-                            .controlSize(.regular)
                     }
                 }
                 .padding(22)
                 .background {
                     VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
-                        .environment(\.colorScheme, .dark)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
                 )
+                .environment(\.colorScheme, .dark)
             }
 
             if isActive {
@@ -120,7 +121,7 @@ struct PlayerPage: View {
                     HStack(alignment: .top) {
                         if showStatsHUD {
                             PlaybackStatsHUD(snapshot: session.stats)
-                                .padding(.leading, 18)
+                                .padding(.leading, 20)
                                 .padding(.top, 10)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                         }
@@ -129,11 +130,12 @@ struct PlayerPage: View {
                     Spacer(minLength: 0)
                     if showControls || errorText != nil || session.errorText != nil {
                         bottomControlDock
-                            .padding(.horizontal, 18)
-                            .padding(.bottom, 18)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 20)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
+                .environment(\.colorScheme, .dark)
                 .animation(.easeInOut(duration: 0.18), value: showControls)
                 .animation(.snappy(duration: 0.2), value: showStatsHUD)
             }
@@ -162,6 +164,7 @@ struct PlayerPage: View {
             session.setStatsEnabled(isActive && newValue)
         }
         .onChange(of: session.pipManager.isPiPActive) { _, pipActive in
+            onPiPChanged?(pipActive)
             if !pipActive && !isActive {
                 sleepPlayback()
             }
@@ -190,50 +193,35 @@ struct PlayerPage: View {
         .onDisappear {
             hideTask?.cancel()
             session.setStatsEnabled(false)
-            session.pipManager.reset()
-            session.stop()
+            if !session.pipManager.isPiPActive {
+                session.pipManager.reset()
+                session.stop()
+            }
         }
     }
 
-    // MARK: - Overlays
+    // MARK: - Minimal Top Overlay
 
     private var topOverlayBar: some View {
-        HStack(spacing: 12) {
-            CachedAsyncImage(urlString: activeRoom.avatar, maxPixelSize: 96) {
-                Circle()
-                    .fill(activeRoom.platform.badgeColor.opacity(0.3))
-                    .overlay {
-                        Text(activeRoom.platform.badgeLetter)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-            }
-            .frame(width: 34, height: 34)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
-
+        HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(activeRoom.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     .lineLimit(1)
+
                 HStack(spacing: 6) {
                     Text(activeRoom.nick.isEmpty ? activeRoom.platform.title : activeRoom.nick)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.78))
                         .lineLimit(1)
 
-                    Text(activeRoom.platform.shortTitle)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(activeRoom.platform.badgeColor.opacity(0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-
                     if !watchingText.isEmpty {
+                        Text("·")
+                            .foregroundStyle(.white.opacity(0.45))
                         Text(watchingText)
-                            .font(.system(size: 11).monospacedDigit())
+                            .font(.system(size: 11.5).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.72))
                     }
                 }
@@ -241,6 +229,7 @@ struct PlayerPage: View {
 
             Button {
                 library.toggleFavorite(activeRoom)
+                revealControls()
             } label: {
                 Image(systemName: library.isFavorite(activeRoom) ? "heart.fill" : "heart")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -253,53 +242,37 @@ struct PlayerPage: View {
 
             Spacer(minLength: 16)
 
-            // Account / login indicator
-            Text(accounts.isLoggedIn(room.platform) ? "已登录" : "游客画质")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.78))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.12))
-                .clipShape(Capsule())
-
-            // Decoder badge
-            Text(session.decoderText)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.84))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.12))
-                .clipShape(Capsule())
-
-            // Stats HUD toggle
             Button {
                 showStatsHUD.toggle()
                 revealControls()
             } label: {
                 Image(systemName: showStatsHUD ? "info.circle.fill" : "info.circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(showStatsHUD ? .white : .white.opacity(0.82))
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(.white.opacity(showStatsHUD ? 1.0 : 0.78))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("实时诊断 (I)")
+            .help("诊断信息 (I)")
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .padding(.top, 14)
-        .padding(.bottom, 24)
+        .padding(.bottom, 26)
         .background(
             LinearGradient(
-                colors: [Color.black.opacity(0.70), Color.black.opacity(0.32), .clear],
+                colors: [Color.black.opacity(0.68), Color.black.opacity(0.28), .clear],
                 startPoint: .top,
                 endPoint: .bottom
             )
         )
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
+
+    // MARK: - Compact High-Readability Bottom Control Dock
 
     private var bottomControlDock: some View {
         HStack(spacing: 12) {
-            // Play / Pause
             Button {
                 session.togglePause()
                 revealControls()
@@ -313,21 +286,6 @@ struct PlayerPage: View {
             .buttonStyle(.plain)
             .help("播放/暂停 (Space)")
 
-            // Reload / reconnect
-            Button {
-                session.reloadCurrentLine()
-                revealControls()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 26, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("刷新重连 (R)")
-
-            // Mute + volume slider
             Button {
                 session.toggleMute()
                 revealControls()
@@ -352,10 +310,9 @@ struct PlayerPage: View {
                 in: 0...1
             )
             .controlSize(.small)
-            .frame(width: 84)
+            .frame(width: 76)
             .tint(.white)
 
-            // Clickable live-edge pill
             Button {
                 session.jumpToLiveEdge()
                 revealControls()
@@ -363,8 +320,8 @@ struct PlayerPage: View {
                 HStack(spacing: 5) {
                     Circle()
                         .fill(session.isCatchingUp ? Color.orange : AppleTheme.liveRed)
-                        .frame(width: 6.5, height: 6.5)
-                    Text(session.isCatchingUp ? "追帧中" : "LIVE")
+                        .frame(width: 6, height: 6)
+                    Text(session.isCatchingUp ? "缓冲中" : "LIVE")
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(.white)
                 }
@@ -374,11 +331,10 @@ struct PlayerPage: View {
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("跳至直播前沿")
+            .help("回到直播前沿")
 
             Spacer(minLength: 10)
 
-            // Quality menu
             if !qualities.isEmpty {
                 Menu {
                     ForEach(qualities) { quality in
@@ -394,100 +350,112 @@ struct PlayerPage: View {
                         }
                     }
                 } label: {
-                    dockPill(text: session.qualityName.isEmpty ? "画质" : session.qualityName, icon: nil)
+                    HStack(spacing: 4) {
+                        Text(session.qualityName.isEmpty ? "画质" : session.qualityName)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
                 .fixedSize()
                 .help("切换画质")
             }
 
-            // Line / CDN menu
-            if session.lines.count > 1 {
-                Menu {
-                    ForEach(Array(session.lines.enumerated()), id: \.offset) { index, line in
-                        Button {
-                            session.selectLine(index)
-                        } label: {
-                            if index == session.lineIndex {
-                                Label(line.displayLabel, systemImage: "checkmark")
-                            } else {
-                                Text(line.displayLabel)
+            Menu {
+                if session.lines.count > 1 {
+                    Menu("切换线路") {
+                        ForEach(Array(session.lines.enumerated()), id: \.offset) { index, line in
+                            Button {
+                                session.selectLine(index)
+                            } label: {
+                                if index == session.lineIndex {
+                                    Label(line.displayLabel, systemImage: "checkmark")
+                                } else {
+                                    Text(line.displayLabel)
+                                }
                             }
                         }
                     }
-                } label: {
-                    let currentLabel = session.lines.indices.contains(session.lineIndex)
-                        ? session.lines[session.lineIndex].displayLabel
-                        : "线路"
-                    dockPill(text: currentLabel, icon: "point.3.connected.trianglepath.dotted")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("切换线路")
-            }
 
-            // Latency profile quick menu
-            Menu {
-                ForEach(LatencyProfile.allCases) { profile in
-                    Button {
-                        preferences.latencyProfile = profile
-                    } label: {
-                        if profile == preferences.latencyProfile {
-                            Label("\(profile.title) · \(profile.summary)", systemImage: "checkmark")
-                        } else {
-                            Text(profile.title)
+                Menu("延迟模式") {
+                    ForEach(LatencyProfile.allCases) { profile in
+                        Button {
+                            preferences.latencyProfile = profile
+                        } label: {
+                            if profile == preferences.latencyProfile {
+                                Label(profile.title, systemImage: "checkmark")
+                            } else {
+                                Text(profile.title)
+                            }
                         }
                     }
                 }
-            } label: {
-                dockPill(text: preferences.latencyProfile.shortLabel, icon: "bolt.fill")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("延迟模式")
 
-            Divider()
-                .frame(height: 16)
-                .overlay(Color.white.opacity(0.18))
+                Divider()
 
-            // Aspect fill toggle
-            Button {
-                session.toggleAspectFill()
-                revealControls()
+                Button {
+                    session.toggleAspectFill()
+                } label: {
+                    Label(session.aspectFill ? "适应窗口" : "铺满画面", systemImage: session.aspectFill ? "rectangle.inset.filled" : "arrow.up.left.and.arrow.down.right")
+                }
+
+                Button {
+                    session.reloadCurrentLine()
+                } label: {
+                    Label("刷新重连", systemImage: "arrow.clockwise")
+                }
+
+                Button {
+                    showStatsHUD.toggle()
+                } label: {
+                    Label(showStatsHUD ? "隐藏诊断信息" : "显示诊断信息", systemImage: "info.circle")
+                }
             } label: {
-                Image(systemName: session.aspectFill ? "arrow.down.right.and.arrow.up.left.square" : "arrow.up.left.and.arrow.down.right.square")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 26, height: 28)
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
+            .menuStyle(.button)
             .buttonStyle(.plain)
-            .help(session.aspectFill ? "切换为完整显示" : "切换为铺满画面")
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("更多选项")
 
-            // Picture in Picture toggle
             Button {
                 session.pipManager.togglePiP()
                 revealControls()
             } label: {
                 Image(systemName: session.pipManager.isPiPActive ? "pip.exit" : "pip.enter")
-                    .font(.system(size: 14))
-                    .foregroundStyle(session.pipManager.isPiPPossible || session.pipManager.isPiPActive ? .white : .white.opacity(0.4))
-                    .frame(width: 26, height: 28)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(session.pipManager.isPiPPossible || session.pipManager.isPiPActive ? .white.opacity(0.94) : .white.opacity(0.38))
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!session.pipManager.isPiPPossible && !session.pipManager.isPiPActive)
             .help("画中画 (P)")
 
-            // Fullscreen toggle
             Button {
                 toggleFullScreen()
                 revealControls()
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 28)
+                    .foregroundStyle(.white.opacity(0.94))
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -495,17 +463,21 @@ struct PlayerPage: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .frame(maxWidth: 940)
+        .frame(maxWidth: 640)
+        .foregroundStyle(.white)
+        .tint(.white)
+        .environment(\.colorScheme, .dark)
         .background {
             VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
                 .environment(\.colorScheme, .dark)
-                .clipShape(RoundedRectangle(cornerRadius: AppleTheme.controlCornerRadius, style: .continuous))
+                .overlay(Color.black.opacity(0.36))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
         .overlay(
-            RoundedRectangle(cornerRadius: AppleTheme.controlCornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
         )
-        .shadow(color: .black.opacity(0.42), radius: 18, x: 0, y: 8)
+        .shadow(color: .black.opacity(0.45), radius: 20, x: 0, y: 10)
         .onHover { hovering in
             isHoveringControls = hovering
             if hovering {
@@ -515,23 +487,6 @@ struct PlayerPage: View {
                 revealControls()
             }
         }
-    }
-
-    private func dockPill(text: String, icon: String?) -> some View {
-        HStack(spacing: 4) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
-            }
-            Text(text)
-                .font(.system(size: 11.5, weight: .medium))
-                .lineLimit(1)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.white.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private var volumeIcon: String {
@@ -697,7 +652,7 @@ private struct PlaybackStatsHUD: View {
             statRow("帧率", snapshot.fps > 0 ? String(format: "%.1f fps", snapshot.fps) : "—")
             statRow("码率", snapshot.bitrateKbps > 0 ? String(format: "%.0f kbps", snapshot.bitrateKbps) : "—")
             statRow("缓冲", String(format: "%.2f s", snapshot.bufferSeconds))
-            statRow("倍速", String(format: "%.2f×%@", snapshot.playbackRate, snapshot.isCatchingUp ? " 追帧" : ""))
+            statRow("倍速", String(format: "%.2f×%@", snapshot.playbackRate, snapshot.isCatchingUp ? " 缓冲" : ""))
             statRow("丢帧", "\(snapshot.droppedFrames) / \(snapshot.totalFrames)")
             if let ms = snapshot.firstFrameMs {
                 statRow("首帧", "\(ms) ms")
@@ -705,10 +660,13 @@ private struct PlaybackStatsHUD: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(width: 224, alignment: .leading)
+        .frame(width: 220, alignment: .leading)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
         .background {
             VisualEffectView(material: .hudWindow, blendingMode: .withinWindow)
                 .environment(\.colorScheme, .dark)
+                .overlay(Color.black.opacity(0.42))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .overlay(
@@ -768,6 +726,10 @@ private struct PlayerKeyMonitor: NSViewRepresentable {
         var onAction: ((PlayerShortcutAction) -> Void)?
         nonisolated(unsafe) private var monitor: Any?
 
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             syncMonitor()
@@ -807,7 +769,6 @@ private struct PlayerKeyMonitor: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) -> Bool {
-            // Never steal keystrokes from Search fields, text inputs, or login sheets.
             if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
                 return false
             }

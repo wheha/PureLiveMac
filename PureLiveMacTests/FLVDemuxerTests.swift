@@ -122,6 +122,24 @@ final class FLVDemuxerTests: XCTestCase {
         XCTAssertEqual(splicedSecond, jumped + 66)
     }
 
+    func testTimestampNormalizerAudioCannotCorruptVideoTimeline() {
+        var norm = FLVTimestampNormalizer()
+        let v1 = norm.normalizeVideo(100_000)
+        // Stray broken audio timestamp (0 or huge jump) must not alter video offset.
+        let aBroken = norm.normalizeAudio(0)
+        let v2 = norm.normalizeVideo(100_016)
+        XCTAssertEqual(v1, 100_000)
+        XCTAssertEqual(aBroken, 100_000)
+        XCTAssertEqual(v2, 100_016)
+
+        // Normal audio tag near video stays exact.
+        XCTAssertEqual(norm.normalizeAudio(100_021), 100_021)
+
+        // Stray zero video timestamp once timeline is established advances smoothly by 16ms.
+        let vZero = norm.normalizeVideo(0)
+        XCTAssertEqual(vZero, 100_032)
+    }
+
     private func makeFLVHeader() -> Data {
         Data([0x46, 0x4c, 0x56, 0x01, 0x05, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00])
     }

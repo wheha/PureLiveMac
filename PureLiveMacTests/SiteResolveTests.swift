@@ -64,4 +64,18 @@ final class SiteResolveTests: XCTestCase {
         let resolution = try await site.resolve(room: detail, quality: best)
         XCTAssertFalse(resolution.lines.isEmpty)
     }
+
+    func testDouyuCategoriesAndAreaRoomsLoad() async throws {
+        let site = DouyuSite()
+        let categories = try await site.categories()
+        XCTAssertFalse(categories.isEmpty, "斗鱼分区列表不应为空")
+        let firstCategory = try XCTUnwrap(categories.first)
+        var areas = firstCategory.children
+        if areas.isEmpty {
+            areas = await site.fetchSubCategories(for: firstCategory)
+        }
+        let area = try XCTUnwrap(areas.first, "斗鱼分类下应有子分区")
+        let rooms = try await site.rooms(in: area, page: 1)
+        XCTAssertFalse(rooms.isEmpty, "斗鱼子分区下应能加载到直播间")
+    }
 }

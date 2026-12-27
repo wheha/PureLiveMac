@@ -4,7 +4,8 @@ import Foundation
 import QuartzCore
 
 /// Plays HTTP-FLV directly through macOS VideoToolbox and AVSampleBufferDisplayLayer.
-/// Single serial demux queue eliminates per-packet actor hops and lock contention.
+/// Uses a single serial demux queue, cached format descriptions, paced renderer feeding
+/// (0.45s–0.85s lead), locked 1.00× playback rate, and pre-buffered atomic keyframe snaps.
 final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let displayLayer = AVSampleBufferDisplayLayer()
     private let videoRenderer: AVSampleBufferVideoRenderer
@@ -20,7 +21,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         return queue
     }()
 
-    // Lock only guards tiny cross-thread status snapshots read by UI/tests.
+    // Guards tiny cross-thread status snapshots read by UI/tests.
     private let stateLock = NSLock()
     private var _codecName = "VideoToolbox"
     private var _audioReady = false
@@ -49,7 +50,11 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     var onCatchingUpChanged: ((Bool) -> Void)?
     var onStreamHealthy: (() -> Void)?
 
-    // MARK: - Demux-queue-confined playback state
+    // MARK: - Demux-queue-confined state
+
+    private let maxVideoRendererLeadMs: Int64 = 850
+    private let maxAudioRendererLeadMs: Int64 = 950
+    private let emergencyVideoQueueCap = 1_200
 
     private var urlSession: URLSession?
     private var activeTask: URLSessionDataTask?
@@ -63,11 +68,17 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     private var syncController = LiveSyncController(profile: .ultraLow)
     private var primingBuffer = LivePrimingBuffer<BufferedMediaPacket>()
     private var primingTimer: DispatchSourceTimer?
+    private var feedTimer: DispatchSourceTimer?
+
+    private var videoQueue = PacketQueue<BufferedMediaPacket>()
+    private var audioQueue = PacketQueue<BufferedMediaPacket>()
 
     private var videoFormat: CMVideoFormatDescription?
+    private var lastVideoConfigData: Data?
     private var videoCodec: FLVVideoCodec?
     private var videoDimensions = CMVideoDimensions(width: 0, height: 0)
     private var audioFormat: CMAudioFormatDescription?
+    private var lastAudioConfigData: Data?
     private var audioClock = AACSampleClock(sampleRate: 48_000, framesPerPacket: 1_024)
 
     private var started = false
@@ -75,25 +86,25 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     private var pausedAt: TimeInterval?
     private var volume: Float = 1.0
     private var waitingForKeyframe = true
-    private var pendingLiveJump = false
+    private var snapRequested = false
+    private var snapRequestedAt: TimeInterval = 0
     private var lastVideoDTSMs: Int64?
-    private var latestQueuedVideoPTSMs: Int64?
-    private var videoDuration = CMTime(value: 1, timescale: 60)
-    private var lastReportedCatchingUp = false
+    private var latestVideoPTSMs: Int64?
+    private var lastReportedBuffering = false
     private var streamHealthyReported = false
-
+    private var lastAudioReadyReported = false
     private var isTaskSuspended = false
     private var isRequestingVideoReady = false
-    private var pendingResumePackets: [BufferedMediaPacket] = []
 
     // Seamless background renewal (splice) state
     private var standbyTask: URLSessionDataTask?
     private var standbyGeneration: UInt64 = 0
     private var standbyBuffer = FLVByteBuffer()
     private var standbyHeaderParsed = false
+    private var standbyVideoConfigData: Data?
     private var standbyVideoFormat: CMVideoFormatDescription?
     private var standbyVideoCodec: FLVVideoCodec?
-    private var standbyAudioConfig: Data?
+    private var standbyAudioConfigData: Data?
     private var standbyAudioFormat: CMAudioFormatDescription?
     private var standbyTimeoutWork: DispatchWorkItem?
     private var standbySwitchCompletion: ((Bool) -> Void)?
@@ -188,20 +199,20 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             if newPaused {
                 self.pausedAt = CACurrentMediaTime()
                 self.synchronizer.rate = 0
+                self.cancelFeedTimer()
                 self.suspendActiveTaskIfNeeded()
-                self.publishCatchingUp(false)
+                self.publishBuffering(false)
             } else {
                 let pausedDuration = self.pausedAt.map { CACurrentMediaTime() - $0 } ?? 0
                 self.pausedAt = nil
                 if pausedDuration > 2.5, let url = self.currentURL {
-                    // Reconnect to fresh live edge after a long pause.
                     self.startStreamOnQueue(url: url, headers: self.currentHeaders, preserveDisplayedImage: true)
                     return
                 }
                 self.resumeActiveTaskIfNeeded()
                 if self.started && !self.syncController.isRebuffering {
-                    let rate = self.syncController.currentRate > 0 ? self.syncController.currentRate : 1.0
-                    self.synchronizer.rate = rate
+                    self.synchronizer.rate = 1.0
+                    self.feedRenderers()
                 }
             }
         }
@@ -219,19 +230,20 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
     func jumpToLiveEdge() {
         demuxQueue.async { [weak self] in
-            guard let self else { return }
-            guard let url = self.currentURL else { return }
-            let buffered = self.currentBufferedVideoSeconds()
-            if self.started && buffered > 0.75 {
-                self.pendingLiveJump = true
+            guard let self, let url = self.currentURL else { return }
+            let buffered = self.totalLiveBufferedSeconds()
+            if self.started && buffered > 0.90 {
+                self.snapRequested = true
+                self.snapRequestedAt = CACurrentMediaTime()
+                self.tryPerformPreBufferedSnap(now: self.snapRequestedAt)
             } else {
                 self.startStreamOnQueue(url: url, headers: self.currentHeaders, preserveDisplayedImage: true)
             }
         }
     }
 
-    /// Opens a standby connection to `url` while keeping the current picture
-    /// playing uninterrupted, splicing over cleanly on the standby's first keyframe.
+    /// Opens a standby connection while keeping the current picture playing
+    /// uninterrupted, splicing over cleanly on the standby's first keyframe.
     func seamlessSwitch(url: URL, headers: [String: String], completion: ((Bool) -> Void)? = nil) {
         demuxQueue.async { [weak self] in
             guard let self else {
@@ -247,9 +259,10 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             let gen = self.standbyGeneration
             self.standbyBuffer.reset()
             self.standbyHeaderParsed = false
+            self.standbyVideoConfigData = nil
             self.standbyVideoFormat = nil
             self.standbyVideoCodec = nil
-            self.standbyAudioConfig = nil
+            self.standbyAudioConfigData = nil
             self.standbyAudioFormat = nil
             self.standbySwitchCompletion = completion
 
@@ -288,7 +301,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                     continuation.resume(returning: PlaybackMetricsSnapshot())
                     return
                 }
-                let buffered = self.currentBufferedVideoSeconds()
+                let buffered = self.totalLiveBufferedSeconds()
                 let snapshot = PlaybackMetricsSnapshot(
                     codecLabel: self.codecName,
                     formatLabel: "FLV",
@@ -302,7 +315,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                     totalFrames: perf.total,
                     firstFrameMs: self.firstFrameMs,
                     isHardwareDecoded: true,
-                    isCatchingUp: self.syncController.isCatchingUp
+                    isCatchingUp: self.syncController.isRebuffering
                 )
                 continuation.resume(returning: snapshot)
             }
@@ -321,24 +334,29 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         paused = false
         pausedAt = nil
         waitingForKeyframe = true
-        pendingLiveJump = false
+        snapRequested = false
+        snapRequestedAt = 0
         streamHealthyReported = false
-        lastReportedCatchingUp = false
+        lastReportedBuffering = false
+        lastAudioReadyReported = false
+
         videoFormat = nil
+        lastVideoConfigData = nil
         videoCodec = nil
         videoDimensions = CMVideoDimensions(width: 0, height: 0)
         audioFormat = nil
+        lastAudioConfigData = nil
         audioClock.reset()
         updateSharedState(codecName: "正在连接 · VideoToolbox", audioReady: false, audioSampleRate: 0)
         lastVideoDTSMs = nil
-        latestQueuedVideoPTSMs = nil
-        videoDuration = CMTime(value: 1, timescale: 60)
+        latestVideoPTSMs = nil
 
         flvBuffer.reset()
         flvHeaderParsed = false
         timestampNormalizer.reset()
         primingBuffer.reset()
-        pendingResumePackets.removeAll(keepingCapacity: true)
+        videoQueue.reset()
+        audioQueue.reset()
 
         let now = CACurrentMediaTime()
         syncController.reset(now: now)
@@ -375,6 +393,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     private func stopOnQueue(removeDisplayedImage: Bool) {
         activeGeneration &+= 1
         cancelPrimingTimer()
+        cancelFeedTimer()
         cancelStandbyOnQueue(invokeCompletionWith: false)
         stopWaitingForVideoReady()
         resumeActiveTaskIfNeeded()
@@ -391,20 +410,22 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         audioClock.reset()
         flvBuffer.reset()
         primingBuffer.reset()
-        pendingResumePackets.removeAll(keepingCapacity: false)
+        videoQueue.reset()
+        audioQueue.reset()
 
         started = false
         paused = false
         pausedAt = nil
         waitingForKeyframe = true
-        pendingLiveJump = false
+        snapRequested = false
         lastVideoDTSMs = nil
-        latestQueuedVideoPTSMs = nil
-        publishCatchingUp(false)
+        latestVideoPTSMs = nil
+        publishBuffering(false)
     }
 
     private func stopSynchronously() {
         cancelPrimingTimer()
+        cancelFeedTimer()
         standbyTimeoutWork?.cancel()
         standbyTimeoutWork = nil
         standbyTask?.cancel()
@@ -425,9 +446,10 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         standbyTask = nil
         standbyBuffer.reset()
         standbyHeaderParsed = false
+        standbyVideoConfigData = nil
         standbyVideoFormat = nil
         standbyVideoCodec = nil
-        standbyAudioConfig = nil
+        standbyAudioConfigData = nil
         standbyAudioFormat = nil
         let cb = standbySwitchCompletion
         standbySwitchCompletion = nil
@@ -490,7 +512,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
     }
 
-    // MARK: - Primary Demux & Rendering
+    // MARK: - Primary Demux
 
     private func processPrimaryChunk(_ chunk: Data) {
         flvBuffer.append(chunk)
@@ -504,6 +526,9 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             }
             if !started {
                 evaluatePrimingRelease(now: CACurrentMediaTime())
+            } else if !paused {
+                feedRenderers()
+                evaluateLiveSync(now: CACurrentMediaTime())
             }
         } catch {
             stopOnQueue(removeDisplayedImage: false)
@@ -526,12 +551,18 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         guard let packet = FLVPacketParser.parseVideo(tag.payload) else { return }
         switch packet {
         case .config(let codec, let configData):
+            // Skip recreating CMVideoFormatDescription for identical sequence headers
+            // repeated before every GOP — prevents VideoToolbox decoder rebuild hitches.
+            if configData == lastVideoConfigData, videoFormat != nil, videoCodec == codec {
+                return
+            }
             let format: CMVideoFormatDescription
             switch codec {
             case .h264: format = try FLVFormatBuilder.avcFormat(configData)
             case .hevc: format = try FLVFormatBuilder.hevcFormat(configData)
             case .av1: format = try FLVFormatBuilder.av1Format(configData)
             }
+            lastVideoConfigData = configData
             videoFormat = format
             videoCodec = codec
             videoDimensions = CMVideoFormatDescriptionGetDimensions(format)
@@ -541,7 +572,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
 
         case .codedFrame(_, let isKeyframe, let ctsMs, let payload):
             guard let format = videoFormat else { return }
-            let dtsMs = timestampNormalizer.normalize(tag.timestamp)
+            let dtsMs = timestampNormalizer.normalizeVideo(tag.timestamp)
             let ptsMs = dtsMs + ctsMs
             let item = BufferedMediaPacket(
                 isVideo: true,
@@ -562,7 +593,15 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
                     config: syncController.config
                 )
             } else {
-                deliverOrQueueSteadyState(item)
+                videoQueue.append(item)
+                if let latest = latestVideoPTSMs {
+                    latestVideoPTSMs = max(latest, ptsMs)
+                } else {
+                    latestVideoPTSMs = ptsMs
+                }
+                if videoQueue.count > emergencyVideoQueueCap {
+                    suspendActiveTaskIfNeeded()
+                }
             }
         }
     }
@@ -571,20 +610,26 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         guard let packet = FLVPacketParser.parseAudio(tag.payload) else { return }
         switch packet {
         case .aacConfig(let configData):
+            if configData == lastAudioConfigData, audioFormat != nil {
+                return
+            }
             let config = try AACAudioConfig.parse(configData)
             let format = try makeAACFormat(config)
+            lastAudioConfigData = configData
             audioFormat = format
             audioClock = AACSampleClock(sampleRate: Int32(config.sampleRate), framesPerPacket: Int32(config.framesPerPacket))
             let ready = audioRenderer.status != .failed
+            lastAudioReadyReported = ready
             updateSharedState(codecName: nil, audioReady: ready, audioSampleRate: config.sampleRate)
 
         case .aacFrame(let body):
             guard let format = audioFormat else { return }
-            let dtsMs = timestampNormalizer.normalize(tag.timestamp)
+            // Never allow an audio packet to corrupt video's timestamp offset.
+            let ptsMs = timestampNormalizer.normalizeAudio(tag.timestamp)
             let item = BufferedMediaPacket(
                 isVideo: false,
-                dtsMs: dtsMs,
-                ptsMs: dtsMs,
+                dtsMs: ptsMs,
+                ptsMs: ptsMs,
                 keyframe: true,
                 data: body,
                 videoFormat: nil,
@@ -593,17 +638,19 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             if !started {
                 primingBuffer.append(
                     packet: item,
-                    ptsMs: dtsMs,
+                    ptsMs: ptsMs,
                     isVideo: false,
                     isKeyframe: false,
                     now: CACurrentMediaTime(),
                     config: syncController.config
                 )
             } else {
-                deliverOrQueueSteadyState(item)
+                audioQueue.append(item)
             }
         }
     }
+
+    // MARK: - Startup Priming
 
     private func startPrimingTimer() {
         cancelPrimingTimer()
@@ -633,21 +680,33 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             return
         }
 
-        waitingForKeyframe = false
+        // Move drained packets into the paced queues instead of flooding the renderer.
+        videoQueue.reset()
+        audioQueue.reset()
+        latestVideoPTSMs = firstVideo.ptsMs
         for entry in drained.entries {
             if entry.isVideo {
-                enqueueVideoPacket(entry.packet)
+                videoQueue.append(entry.packet)
+                latestVideoPTSMs = max(latestVideoPTSMs ?? entry.ptsMs, entry.ptsMs)
             } else {
-                enqueueAudioPacket(entry.packet)
+                audioQueue.append(entry.packet)
             }
         }
 
+        waitingForKeyframe = false
         let startTime = CMTime(value: firstVideo.ptsMs, timescale: 1_000)
-        let rate = syncController.startRate(forBufferedSeconds: drained.spanSeconds, now: now)
+        // Seed initial bounded lead right into the renderers so frame 1 and B-frames decode cleanly.
+        enqueueBoundedInitialLead(anchorPTSMs: firstVideo.ptsMs)
+
         started = true
-        synchronizer.setRate(paused ? 0 : rate, time: startTime)
-        publishCatchingUp(syncController.isCatchingUp)
-        noteFirstFrameIfReady()
+        synchronizer.setRate(paused ? 0 : 1.0, time: startTime)
+        publishBuffering(false)
+        scheduleFirstFrameCheck(generation: activeGeneration, remainingAttempts: 6)
+
+        if !videoQueue.isEmpty || !audioQueue.isEmpty {
+            startFeedTimerIfNeeded()
+        }
+
         if !streamHealthyReported {
             streamHealthyReported = true
             DispatchQueue.main.async { [weak self] in
@@ -656,24 +715,114 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
     }
 
-    private func deliverOrQueueSteadyState(_ packet: BufferedMediaPacket) {
-        if !pendingResumePackets.isEmpty {
-            pendingResumePackets.append(packet)
-            drainPendingIfReady()
-            return
+    private func enqueueBoundedInitialLead(anchorPTSMs: Int64) {
+        let videoLimitMs = anchorPTSMs + maxVideoRendererLeadMs
+        while let next = videoQueue.peek(), next.ptsMs <= videoLimitMs {
+            guard videoRenderer.isReadyForMoreMediaData else { break }
+            _ = videoQueue.pop()
+            enqueueVideoPacket(next)
         }
-        if packet.isVideo && !videoRenderer.isReadyForMoreMediaData {
-            pendingResumePackets.append(packet)
-            suspendActiveTaskIfNeeded()
-            beginWaitingForVideoReady()
-            return
+        let audioLimitMs = anchorPTSMs + maxAudioRendererLeadMs
+        while let next = audioQueue.peek(), next.ptsMs <= audioLimitMs {
+            guard audioRenderer.isReadyForMoreMediaData else { break }
+            _ = audioQueue.pop()
+            enqueueAudioPacket(next)
         }
-        if packet.isVideo {
-            enqueueVideoPacket(packet)
-            evaluateLiveSync(now: CACurrentMediaTime())
+    }
+
+    // MARK: - Paced Renderer Feeding
+
+    private func feedRenderers() {
+        guard started, !paused else { return }
+        let now = CACurrentMediaTime()
+
+        if snapRequested {
+            if tryPerformPreBufferedSnap(now: now) {
+                return
+            }
+            if now - snapRequestedAt > 6.0 {
+                snapRequested = false
+                syncController.cancelSnap()
+            }
+        }
+
+        let currentSeconds = CMTimeGetSeconds(synchronizer.currentTime())
+        let currentMs: Int64 = currentSeconds.isFinite ? Int64(currentSeconds * 1000.0) : (lastVideoDTSMs ?? 0)
+        let videoLimitMs = currentMs + maxVideoRendererLeadMs
+        let audioLimitMs = currentMs + maxAudioRendererLeadMs
+
+        while let next = videoQueue.peek(), next.ptsMs <= videoLimitMs {
+            if !videoRenderer.isReadyForMoreMediaData {
+                beginWaitingForVideoReady()
+                break
+            }
+            _ = videoQueue.pop()
+            enqueueVideoPacket(next)
+        }
+
+        while let next = audioQueue.peek(), next.ptsMs <= audioLimitMs {
+            guard audioRenderer.isReadyForMoreMediaData else { break }
+            _ = audioQueue.pop()
+            enqueueAudioPacket(next)
+        }
+
+        if videoQueue.count < emergencyVideoQueueCap / 2 {
+            resumeActiveTaskIfNeeded()
+        }
+
+        if !videoQueue.isEmpty || !audioQueue.isEmpty {
+            startFeedTimerIfNeeded()
         } else {
-            enqueueAudioPacket(packet)
+            cancelFeedTimer()
         }
+    }
+
+    private func startFeedTimerIfNeeded() {
+        guard feedTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: demuxQueue)
+        timer.schedule(deadline: .now() + 0.025, repeating: 0.030, leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.started, !self.paused else {
+                self?.cancelFeedTimer()
+                return
+            }
+            self.feedRenderers()
+            self.evaluateLiveSync(now: CACurrentMediaTime())
+        }
+        feedTimer = timer
+        timer.resume()
+    }
+
+    private func cancelFeedTimer() {
+        feedTimer?.cancel()
+        feedTimer = nil
+    }
+
+    /// Finds the latest keyframe in `videoQueue` that already has `effectiveTarget`
+    /// of trailing video buffered behind it, and atomically snaps straight there.
+    @discardableResult
+    private func tryPerformPreBufferedSnap(now: TimeInterval) -> Bool {
+        guard let latestPTS = latestVideoPTSMs else { return false }
+        let minTrailMs = Int64((syncController.effectiveTarget * 1000.0).rounded())
+        guard let kfIndex = videoQueue.lastIndex(where: { $0.isKeyframe && (latestPTS - $0.ptsMs) >= minTrailMs }) else {
+            return false
+        }
+        let kf = videoQueue.element(at: kfIndex)
+        videoQueue.dropBefore(index: kfIndex)
+        audioQueue.dropWhile { $0.ptsMs < kf.ptsMs - 30 }
+
+        videoRenderer.flush(removingDisplayedImage: false)
+        audioRenderer.flush()
+        audioClock.reset()
+        lastVideoDTSMs = nil
+        waitingForKeyframe = false
+
+        enqueueBoundedInitialLead(anchorPTSMs: kf.ptsMs)
+        synchronizer.setRate(paused ? 0 : 1.0, time: CMTime(value: kf.ptsMs, timescale: 1_000))
+        snapRequested = false
+        syncController.acknowledgeSnap(now: now)
+        publishBuffering(false)
+        return true
     }
 
     private func enqueueVideoPacket(_ packet: BufferedMediaPacket) {
@@ -682,53 +831,20 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             videoRenderer.flush(removingDisplayedImage: false)
             waitingForKeyframe = true
         }
-        if pendingLiveJump {
-            guard packet.keyframe else { return }
-            pendingLiveJump = false
-            waitingForKeyframe = false
-            videoRenderer.flush(removingDisplayedImage: false)
-            audioRenderer.flush()
-            audioClock.reset()
-            let jumpTime = CMTime(value: packet.ptsMs, timescale: 1_000)
-            lastVideoDTSMs = packet.dtsMs
-            latestQueuedVideoPTSMs = packet.ptsMs
-            syncController.acknowledgeJump(now: CACurrentMediaTime())
-            publishCatchingUp(false)
-            if let sample = try? makeVideoSample(packet.data, format: format, ptsMs: packet.ptsMs, dtsMs: packet.dtsMs, keyframe: true) {
-                videoRenderer.enqueue(sample)
-                recordRenderedFrame()
-            }
-            synchronizer.setRate(paused ? 0 : 1.0, time: jumpTime)
-            return
-        }
         if waitingForKeyframe {
             guard packet.keyframe else { return }
             waitingForKeyframe = false
         }
-
-        if let prevDTS = lastVideoDTSMs {
-            let deltaMs = packet.dtsMs - prevDTS
-            if deltaMs >= 4 && deltaMs <= 80 {
-                videoDuration = CMTime(value: deltaMs, timescale: 1_000)
-            }
-        }
         lastVideoDTSMs = packet.dtsMs
-        if let latest = latestQueuedVideoPTSMs {
-            latestQueuedVideoPTSMs = max(latest, packet.ptsMs)
-        } else {
-            latestQueuedVideoPTSMs = packet.ptsMs
-        }
-
         guard let sample = try? makeVideoSample(packet.data, format: format, ptsMs: packet.ptsMs, dtsMs: packet.dtsMs, keyframe: packet.keyframe) else {
             return
         }
         videoRenderer.enqueue(sample)
         recordRenderedFrame()
-        noteFirstFrameIfReady()
     }
 
     private func enqueueAudioPacket(_ packet: BufferedMediaPacket) {
-        guard let format = packet.audioFormat, !pendingLiveJump else { return }
+        guard let format = packet.audioFormat else { return }
         let containerPTS = CMTime(value: packet.ptsMs, timescale: 1_000)
         let pts = audioClock.presentationTime(containerPTS: containerPTS)
         let duration = CMTime(value: CMTimeValue(audioClock.framesPerPacket), timescale: CMTimeScale(audioClock.sampleRate))
@@ -738,30 +854,34 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         audioRenderer.enqueue(sample)
         audioClock.advance()
         let ready = audioRenderer.status != .failed
-        updateSharedState(codecName: nil, audioReady: ready, audioSampleRate: nil)
+        if ready != lastAudioReadyReported {
+            lastAudioReadyReported = ready
+            updateSharedState(codecName: nil, audioReady: ready, audioSampleRate: nil)
+        }
     }
 
     private func evaluateLiveSync(now: TimeInterval) {
         guard started, !paused else { return }
-        let buffered = currentBufferedVideoSeconds()
+        let buffered = totalLiveBufferedSeconds()
         let action = syncController.evaluate(bufferedSeconds: buffered, now: now)
         switch action {
         case .keep:
             break
-        case .setRate(let rate):
-            synchronizer.rate = rate
-            publishCatchingUp(syncController.isCatchingUp)
+        case .resume:
+            synchronizer.rate = 1.0
+            publishBuffering(false)
         case .rebufferingPause:
             synchronizer.rate = 0
-            publishCatchingUp(false)
-        case .requestKeyframeJump:
-            pendingLiveJump = true
-            publishCatchingUp(true)
+            publishBuffering(true)
+        case .beginLiveSnap:
+            snapRequested = true
+            snapRequestedAt = now
+            tryPerformPreBufferedSnap(now: now)
         }
     }
 
-    private func currentBufferedVideoSeconds() -> Double {
-        guard started, let latestPTSMs = latestQueuedVideoPTSMs else {
+    private func totalLiveBufferedSeconds() -> Double {
+        guard started, let latestPTSMs = latestVideoPTSMs else {
             return primingBuffer.bufferedVideoSeconds
         }
         let currentSeconds = CMTimeGetSeconds(synchronizer.currentTime())
@@ -769,7 +889,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         return max(0, (Double(latestPTSMs) / 1000.0) - currentSeconds)
     }
 
-    // MARK: - Backpressure control
+    // MARK: - Backpressure (only emergency cap or renderer-ready wakeup)
 
     private func suspendActiveTaskIfNeeded() {
         guard !isTaskSuspended, let task = activeTask else { return }
@@ -787,7 +907,9 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         guard !isRequestingVideoReady else { return }
         isRequestingVideoReady = true
         videoRenderer.requestMediaDataWhenReady(on: demuxQueue) { [weak self] in
-            self?.drainPendingIfReady()
+            guard let self else { return }
+            self.stopWaitingForVideoReady()
+            self.feedRenderers()
         }
     }
 
@@ -795,26 +917,6 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         guard isRequestingVideoReady else { return }
         isRequestingVideoReady = false
         videoRenderer.stopRequestingMediaData()
-    }
-
-    private func drainPendingIfReady() {
-        while !pendingResumePackets.isEmpty {
-            let next = pendingResumePackets[0]
-            if next.isVideo && !videoRenderer.isReadyForMoreMediaData {
-                return
-            }
-            pendingResumePackets.removeFirst()
-            if next.isVideo {
-                enqueueVideoPacket(next)
-                evaluateLiveSync(now: CACurrentMediaTime())
-            } else {
-                enqueueAudioPacket(next)
-            }
-        }
-        stopWaitingForVideoReady()
-        if !paused {
-            resumeActiveTaskIfNeeded()
-        }
     }
 
     // MARK: - Seamless standby splice
@@ -836,13 +938,12 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
     }
 
-    /// Returns `true` when standby hit a keyframe and was promoted to primary.
     private func handleStandbyTag(_ tag: FLVTag) throws -> Bool {
         switch tag.type {
         case 8:
             if case .aacConfig(let data) = FLVPacketParser.parseAudio(tag.payload) {
                 let config = try AACAudioConfig.parse(data)
-                standbyAudioConfig = data
+                standbyAudioConfigData = data
                 standbyAudioFormat = try makeAACFormat(config)
             }
             return false
@@ -851,11 +952,18 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             guard let packet = FLVPacketParser.parseVideo(tag.payload) else { return false }
             switch packet {
             case .config(let codec, let configData):
+                if configData == lastVideoConfigData, let existing = videoFormat, videoCodec == codec {
+                    standbyVideoConfigData = configData
+                    standbyVideoFormat = existing
+                    standbyVideoCodec = codec
+                    return false
+                }
                 switch codec {
                 case .h264: standbyVideoFormat = try FLVFormatBuilder.avcFormat(configData)
                 case .hevc: standbyVideoFormat = try FLVFormatBuilder.hevcFormat(configData)
                 case .av1: standbyVideoFormat = try FLVFormatBuilder.av1Format(configData)
                 }
+                standbyVideoConfigData = configData
                 standbyVideoCodec = codec
                 return false
 
@@ -883,12 +991,10 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
     ) {
         standbyTimeoutWork?.cancel()
         standbyTimeoutWork = nil
-
         let completion = standbySwitchCompletion
         standbySwitchCompletion = nil
 
-        let frameStepMs = max(Int64((CMTimeGetSeconds(videoDuration) * 1000).rounded()), 16)
-        let anchorMs = (lastVideoDTSMs ?? 0) + frameStepMs
+        let anchorMs = (latestVideoPTSMs ?? lastVideoDTSMs ?? 0) + 16
 
         let oldTask = activeTask
         resumeActiveTaskIfNeeded()
@@ -901,6 +1007,7 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         flvHeaderParsed = true
         standbyHeaderParsed = false
 
+        if let data = standbyVideoConfigData { lastVideoConfigData = data }
         videoFormat = newVideoFormat
         videoDimensions = CMVideoFormatDescriptionGetDimensions(newVideoFormat)
         if let codec = standbyVideoCodec {
@@ -909,22 +1016,25 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             updateSharedState(codecName: label, audioReady: nil, audioSampleRate: nil)
             publishStatus(label)
         }
-        if let newAudioFormat = standbyAudioFormat, let rawConfig = standbyAudioConfig,
+        if let newAudioFormat = standbyAudioFormat, let rawConfig = standbyAudioConfigData,
+           rawConfig != lastAudioConfigData,
            let parsed = try? AACAudioConfig.parse(rawConfig) {
+            lastAudioConfigData = rawConfig
             audioFormat = newAudioFormat
             audioClock = AACSampleClock(sampleRate: Int32(parsed.sampleRate), framesPerPacket: Int32(parsed.framesPerPacket))
-            updateSharedState(codecName: nil, audioReady: audioRenderer.status != .failed, audioSampleRate: parsed.sampleRate)
-        } else {
-            audioClock.reset()
+            let ready = audioRenderer.status != .failed
+            lastAudioReadyReported = ready
+            updateSharedState(codecName: nil, audioReady: ready, audioSampleRate: parsed.sampleRate)
         }
 
+        standbyVideoConfigData = nil
         standbyVideoFormat = nil
         standbyVideoCodec = nil
-        standbyAudioConfig = nil
+        standbyAudioConfigData = nil
         standbyAudioFormat = nil
 
         timestampNormalizer.beginSplice(nextAnchorMs: anchorMs)
-        let dtsMs = timestampNormalizer.normalize(keyframeTag.timestamp)
+        let dtsMs = timestampNormalizer.normalizeVideo(keyframeTag.timestamp)
         let ptsMs = dtsMs + ctsMs
         let kfPacket = BufferedMediaPacket(
             isVideo: true,
@@ -935,11 +1045,14 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
             videoFormat: newVideoFormat,
             audioFormat: nil
         )
-        enqueueVideoPacket(kfPacket)
+        videoQueue.append(kfPacket)
+        latestVideoPTSMs = max(latestVideoPTSMs ?? ptsMs, ptsMs)
 
         while let nextTag = flvBuffer.popTag() {
             try? handlePrimaryTag(nextTag)
         }
+        feedRenderers()
+
         if let completion {
             DispatchQueue.main.async { completion(true) }
         }
@@ -1007,14 +1120,24 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
     }
 
-    private func noteFirstFrameIfReady() {
-        guard firstFrameMs == nil else { return }
-        if #available(macOS 14.4, *) {
+    private func scheduleFirstFrameCheck(generation: UInt64, remainingAttempts: Int) {
+        guard remainingAttempts > 0, #available(macOS 14.4, *) else { return }
+        demuxQueue.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+            guard let self, self.activeGeneration == generation, self.firstFrameMs == nil else { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.displayLayer.isReadyForDisplay else { return }
-                let ms = Int(((CACurrentMediaTime() - self.playStartedAt) * 1000).rounded())
-                self.demuxQueue.async {
-                    if self.firstFrameMs == nil { self.firstFrameMs = ms }
+                guard let self else { return }
+                if self.displayLayer.isReadyForDisplay {
+                    let ms = Int(((CACurrentMediaTime() - self.playStartedAt) * 1000).rounded())
+                    self.demuxQueue.async {
+                        if self.activeGeneration == generation, self.firstFrameMs == nil {
+                            self.firstFrameMs = ms
+                        }
+                    }
+                } else {
+                    self.demuxQueue.async {
+                        guard self.activeGeneration == generation else { return }
+                        self.scheduleFirstFrameCheck(generation: generation, remainingAttempts: remainingAttempts - 1)
+                    }
                 }
             }
         }
@@ -1034,9 +1157,9 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
     }
 
-    private func publishCatchingUp(_ value: Bool) {
-        guard lastReportedCatchingUp != value else { return }
-        lastReportedCatchingUp = value
+    private func publishBuffering(_ value: Bool) {
+        guard lastReportedBuffering != value else { return }
+        lastReportedBuffering = value
         DispatchQueue.main.async { [weak self] in
             self?.onCatchingUpChanged?(value)
         }
@@ -1060,7 +1183,9 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         let pts = CMTime(value: ptsMs, timescale: 1_000)
         let dts = CMTime(value: dtsMs, timescale: 1_000)
         let block = try makeBlockBuffer(data)
-        var timing = CMSampleTimingInfo(duration: videoDuration, presentationTimeStamp: pts, decodeTimeStamp: dts)
+        // Use .invalid duration so CoreMedia derives exact presentation cadence
+        // from PTS instead of jittery rounded FLV millisecond deltas.
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: dts)
         var sampleSize = data.count
         var sample: CMSampleBuffer?
         let status = CMSampleBufferCreateReady(
@@ -1169,6 +1294,75 @@ final class FLVHardwarePlayer: NSObject, URLSessionDataDelegate, @unchecked Send
         }
         guard status == noErr, let format else { throw SiteError.message("无法创建音频格式") }
         return format
+    }
+}
+
+/// O(1) cursor-backed queue avoiding repeated front array shifts.
+private struct PacketQueue<Element> {
+    private var storage: [Element] = []
+    private var head = 0
+
+    var count: Int { max(storage.count - head, 0) }
+    var isEmpty: Bool { count == 0 }
+
+    mutating func reset() {
+        storage.removeAll(keepingCapacity: true)
+        head = 0
+    }
+
+    mutating func append(_ element: Element) {
+        storage.append(element)
+    }
+
+    func peek() -> Element? {
+        head < storage.count ? storage[head] : nil
+    }
+
+    mutating func pop() -> Element? {
+        guard head < storage.count else { return nil }
+        let element = storage[head]
+        head += 1
+        compactIfNeeded()
+        return element
+    }
+
+    func element(at index: Int) -> Element {
+        storage[index]
+    }
+
+    func lastIndex(where predicate: (Element) -> Bool) -> Int? {
+        guard head < storage.count else { return nil }
+        var idx = storage.count - 1
+        while idx >= head {
+            if predicate(storage[idx]) { return idx }
+            if idx == head { break }
+            idx -= 1
+        }
+        return nil
+    }
+
+    mutating func dropBefore(index: Int) {
+        if index > head {
+            head = min(index, storage.count)
+            compactIfNeeded()
+        }
+    }
+
+    mutating func dropWhile(_ predicate: (Element) -> Bool) {
+        while head < storage.count, predicate(storage[head]) {
+            head += 1
+        }
+        compactIfNeeded()
+    }
+
+    private mutating func compactIfNeeded() {
+        if head >= storage.count {
+            storage.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head >= 128 && head * 2 >= storage.count {
+            storage.removeFirst(head)
+            head = 0
+        }
     }
 }
 

@@ -127,7 +127,8 @@ struct FLVTimestampNormalizer {
         pendingSpliceAnchorMs = max(nextAnchorMs, (lastNormalizedMs ?? 0) + 1)
     }
 
-    mutating func normalize(_ raw: UInt32) -> Int64 {
+    /// Primary timeline normalization driven by video tags.
+    mutating func normalizeVideo(_ raw: UInt32) -> Int64 {
         let raw64 = Int64(raw)
 
         if let anchor = pendingSpliceAnchorMs {
@@ -143,6 +144,13 @@ struct FLVTimestampNormalizer {
             let initial = raw64 + offsetMs
             lastNormalizedMs = initial
             return initial
+        }
+
+        // Ignore stray zero timestamps once a real video timeline is established.
+        if raw == 0 && prevRaw > 10_000 {
+            let target = prevNorm + defaultStepMs
+            lastNormalizedMs = target
+            return target
         }
 
         let rawDeltaSigned = raw64 - Int64(prevRaw)
@@ -167,6 +175,28 @@ struct FLVTimestampNormalizer {
             lastNormalizedMs = candidate
         }
         return candidate
+    }
+
+    /// Maps audio tags onto the video-owned timeline without ever mutating `offsetMs`.
+    mutating func normalizeAudio(_ raw: UInt32) -> Int64 {
+        guard let prevRaw = lastRawMs, let prevNorm = lastNormalizedMs else {
+            return Int64(raw) + offsetMs
+        }
+        let raw64 = Int64(raw)
+        var effectiveOffset = offsetMs
+        let rawDeltaSigned = raw64 - Int64(prevRaw)
+        if rawDeltaSigned < -(wrapModulus / 2) {
+            effectiveOffset += wrapModulus
+        } else if rawDeltaSigned > (wrapModulus / 2) {
+            effectiveOffset -= wrapModulus
+        } else if abs(rawDeltaSigned) > maxNormalJumpMs {
+            return prevNorm
+        }
+        return raw64 + effectiveOffset
+    }
+
+    mutating func normalize(_ raw: UInt32) -> Int64 {
+        normalizeVideo(raw)
     }
 }
 
@@ -333,7 +363,8 @@ enum FLVPacketParser {
     private static func signed24BE(_ data: Data, offset: Int) -> Int64 {
         let i = data.startIndex + offset
         let raw = (Int(data[i]) << 16) | (Int(data[i + 1]) << 8) | Int(data[i + 2])
-        return Int64((raw & 0x800000) == 0 ? raw : raw - 0x1000000)
+        let value = Int64((raw & 0x800000) == 0 ? raw : raw - 0x1000000)
+        return (-5_000...5_000).contains(value) ? value : 0
     }
 }
 

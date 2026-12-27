@@ -5,11 +5,14 @@ import SwiftUI
 
 struct PlayerSurface: NSViewRepresentable {
     @ObservedObject var session: PlaybackSession
+    var isInteractive: Bool = true
     var onPointerActivity: (() -> Void)? = nil
     var onDoubleClick: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> PlayerNSView {
         let view = PlayerNSView()
+        view.isInteractive = isInteractive
+        view.isHidden = !isInteractive
         view.onPointerActivity = onPointerActivity
         view.onDoubleClick = onDoubleClick
         view.attach(session)
@@ -17,6 +20,8 @@ struct PlayerSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: PlayerNSView, context: Context) {
+        nsView.isInteractive = isInteractive
+        nsView.isHidden = !isInteractive
         nsView.onPointerActivity = onPointerActivity
         nsView.onDoubleClick = onDoubleClick
         nsView.attach(session)
@@ -29,6 +34,7 @@ final class PlayerNSView: NSView {
     private let avLayer = AVPlayerLayer()
     private var trackingArea: NSTrackingArea?
 
+    var isInteractive = true
     var onPointerActivity: (() -> Void)?
     var onDoubleClick: (() -> Void)?
 
@@ -49,10 +55,20 @@ final class PlayerNSView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Prevent hidden/background PlayerNSView instances from swallowing clicks in ZStack.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isInteractive, !isHidden else { return nil }
+        return super.hitTest(point)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea {
             removeTrackingArea(trackingArea)
+        }
+        guard isInteractive, !isHidden else {
+            trackingArea = nil
+            return
         }
         let area = NSTrackingArea(
             rect: .zero,
@@ -65,16 +81,19 @@ final class PlayerNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard isInteractive else { return }
         super.mouseMoved(with: event)
         onPointerActivity?()
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard isInteractive else { return }
         super.mouseEntered(with: event)
         onPointerActivity?()
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isInteractive else { return }
         onPointerActivity?()
         if event.clickCount == 2 {
             onDoubleClick?()
@@ -123,8 +142,6 @@ final class PlayerNSView: NSView {
         let gravity: AVLayerVideoGravity = session.aspectFill ? .resizeAspectFill : .resizeAspect
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
 
-        // Disable implicit CoreAnimation interpolation so resizing and fullscreen
-        // transitions stay locked to the window edge with zero lag.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if useAV {
