@@ -467,7 +467,22 @@ private final class RoomCardItemView: NSView {
     private let platformLabel = NSTextField(labelWithString: "")
 
     private let watchingPill = NSView()
+    private let watchingIcon = NSImageView()
     private let watchingLabel = NSTextField(labelWithString: "")
+
+    private static let onlineSymbolImage = NSImage(
+        systemSymbolName: AudienceMetricKind.online.symbolName,
+        accessibilityDescription: "在线观众"
+    )?.withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold))
+    private static let popularitySymbolImage = NSImage(
+        systemSymbolName: AudienceMetricKind.popularity.symbolName,
+        accessibilityDescription: "热度"
+    )?.withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold))
+    private static let unknownSymbolImage = NSImage(
+        systemSymbolName: AudienceMetricKind.unknown.symbolName,
+        accessibilityDescription: "观看"
+    )?.withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold))
+    private static let popularityTintColor = NSColor(srgbRed: 1.0, green: 0.76, blue: 0.42, alpha: 0.96)
 
     private let avatarContainer = NSView()
     private let avatarImageLayer = CALayer()
@@ -548,6 +563,9 @@ private final class RoomCardItemView: NSView {
         watchingPill.wantsLayer = true
         watchingPill.layer?.cornerRadius = AppleTheme.badgeCornerRadius
         watchingPill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.58).cgColor
+        watchingIcon.imageAlignment = .alignCenter
+        watchingIcon.imageScaling = .scaleProportionallyDown
+        watchingPill.addSubview(watchingIcon)
         watchingLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         watchingLabel.textColor = .white
         watchingPill.addSubview(watchingLabel)
@@ -645,6 +663,20 @@ private final class RoomCardItemView: NSView {
         watchingPill.isHidden = !showWatching
         if showWatching {
             watchingLabel.stringValue = formattedWatching
+            switch room.audienceMetric {
+            case .online:
+                watchingIcon.image = Self.onlineSymbolImage
+                watchingIcon.contentTintColor = NSColor.white.withAlphaComponent(0.92)
+            case .popularity:
+                watchingIcon.image = Self.popularitySymbolImage
+                watchingIcon.contentTintColor = Self.popularityTintColor
+            case .unknown:
+                watchingIcon.image = Self.unknownSymbolImage
+                watchingIcon.contentTintColor = NSColor.white.withAlphaComponent(0.86)
+            }
+            watchingPill.toolTip = WatchingFormat.tooltip(raw: room.watching, metric: room.audienceMetric)
+        } else {
+            watchingPill.toolTip = nil
         }
 
         let symbolName = isFavorite ? "heart.fill" : "heart"
@@ -705,6 +737,7 @@ private final class RoomCardItemView: NSView {
         isHovered = false
         mouseDownPoint = nil
         coverContainer.resetHoverState()
+        watchingPill.toolTip = nil
         setCoverImage(nil)
         setAvatarImage(nil)
         onOpen = nil
@@ -799,10 +832,14 @@ private final class RoomCardItemView: NSView {
 
         if !watchingPill.isHidden {
             let size = watchingLabel.intrinsicContentSize
-            let pillW = ceil(size.width) + 12
-            let pillH = ceil(size.height) + 5
+            let iconSize: CGFloat = 11
+            let iconGap: CGFloat = 3.5
+            let padX: CGFloat = 6
+            let pillW = ceil(size.width) + padX * 2 + iconSize + iconGap
+            let pillH = max(ceil(size.height) + 5, iconSize + 5)
             watchingPill.frame = NSRect(x: width - inset - pillW, y: coverHeight - inset - pillH, width: pillW, height: pillH)
-            watchingLabel.frame = NSRect(x: 6, y: 2.5, width: ceil(size.width), height: ceil(size.height))
+            watchingIcon.frame = NSRect(x: padX, y: (pillH - iconSize) / 2, width: iconSize, height: iconSize)
+            watchingLabel.frame = NSRect(x: padX + iconSize + iconGap, y: (pillH - ceil(size.height)) / 2, width: ceil(size.width), height: ceil(size.height))
         }
 
         let metaTop = coverHeight + 8

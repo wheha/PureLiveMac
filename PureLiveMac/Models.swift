@@ -21,13 +21,66 @@ enum LivePlatform: String, Codable, CaseIterable, Identifiable {
     static var sidebarOrder: [LivePlatform] { [.bilibili, .huya, .douyu, .douyin] }
 }
 
+enum AudienceMetricKind: String, Codable, Hashable, Sendable {
+    case online
+    case popularity
+    case unknown
+
+    var symbolName: String {
+        switch self {
+        case .online: return "person.2.fill"
+        case .popularity: return "flame.fill"
+        case .unknown: return "eye.fill"
+        }
+    }
+
+    var playerSuffix: String {
+        switch self {
+        case .online: return "在线"
+        case .popularity: return "热度"
+        case .unknown: return "观看"
+        }
+    }
+}
+
+struct AudienceSnapshot: Equatable, Sendable {
+    var text: String
+    var metric: AudienceMetricKind
+}
+
+enum AudienceRefreshResult: Equatable, Sendable {
+    case updated(AudienceSnapshot)
+    case rateLimited
+    case transientFailure
+}
+
 enum WatchingFormat {
+    private static let noiseSuffixes = ["人在看", "人在线", "在线", "观看", "热度", "人气", "人"]
+
     static func text(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        if trimmed.contains("万") { return trimmed }
-        let digits = trimmed.filter { $0.isNumber || $0 == "." }
-        guard let value = Double(digits), value > 0 else { return trimmed }
+        guard !trimmed.isEmpty, !trimmed.contains("看过") else { return "" }
+
+        var cleaned = trimmed
+        var stripped = true
+        while stripped {
+            stripped = false
+            for suffix in noiseSuffixes where cleaned.hasSuffix(suffix) {
+                cleaned = String(cleaned.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                stripped = true
+            }
+        }
+        guard !cleaned.isEmpty else { return "" }
+
+        if cleaned.contains("万") || cleaned.contains("亿") {
+            return cleaned.contains(where: { $0.isASCII && $0.isNumber }) ? cleaned : ""
+        }
+
+        let normalized = cleaned
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "，", with: "")
+        guard let value = Double(normalized), value.isFinite, value > 0 else { return "" }
+
         if value >= 10_000 {
             let wan = value / 10_000
             if wan >= 100 {
@@ -38,7 +91,57 @@ enum WatchingFormat {
         if value == floor(value) {
             return String(Int(value))
         }
-        return trimmed
+        return cleaned
+    }
+
+    static func exactInteger(_ raw: String) -> Int? {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "，", with: "")
+        guard !normalized.isEmpty,
+              normalized.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(normalized),
+              value > 0 else {
+            return nil
+        }
+        return value
+    }
+
+    static func groupedInteger(_ value: Int) -> String {
+        let isNegative = value < 0
+        let digits = Array(String(isNegative ? -value : value))
+        var result = ""
+        result.reserveCapacity(digits.count + digits.count / 3 + (isNegative ? 1 : 0))
+        if isNegative {
+            result.append("-")
+        }
+        for (index, ch) in digits.enumerated() {
+            if index > 0 && (digits.count - index) % 3 == 0 {
+                result.append(",")
+            }
+            result.append(ch)
+        }
+        return result
+    }
+
+    static func playerLabel(raw: String, metric: AudienceMetricKind) -> String {
+        let formatted = text(raw)
+        guard !formatted.isEmpty else { return "" }
+        return "\(formatted) \(metric.playerSuffix)"
+    }
+
+    static func tooltip(raw: String, metric: AudienceMetricKind) -> String {
+        let formatted = text(raw)
+        guard !formatted.isEmpty else { return "" }
+        let valueText = exactInteger(raw).map(groupedInteger) ?? formatted
+        let prefix: String
+        switch metric {
+        case .online: prefix = "实时在线观众："
+        case .popularity: prefix = "平台人气/热度："
+        case .unknown: prefix = "观看："
+        }
+        return "\(prefix)\(valueText)"
     }
 }
 
@@ -76,8 +179,69 @@ struct LiveRoom: Identifiable, Hashable, Codable {
     var watching: String
     var area: String
     var status: LiveStatus
+    var audienceMetric: AudienceMetricKind
 
     var isLive: Bool { status == .live }
+
+    static func defaultAudienceMetric(for platform: LivePlatform) -> AudienceMetricKind {
+        switch platform {
+        case .douyin: return .online
+        case .bilibili, .douyu, .huya: return .popularity
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case platform
+        case roomId
+        case title
+        case nick
+        case cover
+        case avatar
+        case watching
+        case area
+        case status
+        case audienceMetric
+    }
+
+    init(
+        platform: LivePlatform,
+        roomId: String,
+        title: String,
+        nick: String,
+        cover: String,
+        avatar: String,
+        watching: String,
+        area: String,
+        status: LiveStatus,
+        audienceMetric: AudienceMetricKind? = nil
+    ) {
+        self.platform = platform
+        self.roomId = roomId
+        self.title = title
+        self.nick = nick
+        self.cover = cover
+        self.avatar = avatar
+        self.watching = watching
+        self.area = area
+        self.status = status
+        self.audienceMetric = audienceMetric ?? Self.defaultAudienceMetric(for: platform)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let platform = try container.decode(LivePlatform.self, forKey: .platform)
+        self.platform = platform
+        self.roomId = try container.decode(String.self, forKey: .roomId)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.nick = try container.decode(String.self, forKey: .nick)
+        self.cover = try container.decode(String.self, forKey: .cover)
+        self.avatar = try container.decode(String.self, forKey: .avatar)
+        self.watching = try container.decode(String.self, forKey: .watching)
+        self.area = try container.decode(String.self, forKey: .area)
+        self.status = try container.decode(LiveStatus.self, forKey: .status)
+        self.audienceMetric = try container.decodeIfPresent(AudienceMetricKind.self, forKey: .audienceMetric)
+            ?? Self.defaultAudienceMetric(for: platform)
+    }
 
     func merged(with fresh: LiveRoom) -> LiveRoom {
         let freshTitle = fresh.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,6 +251,20 @@ struct LiveRoom: Identifiable, Hashable, Codable {
         let freshArea = fresh.area.trimmingCharacters(in: .whitespacesAndNewlines)
         let freshWatching = fresh.watching.trimmingCharacters(in: .whitespacesAndNewlines)
         let useFreshTitle = !freshTitle.isEmpty && !(freshTitle == fresh.roomId && !title.isEmpty)
+
+        let mergedWatching: String
+        let mergedMetric: AudienceMetricKind
+        if !fresh.isLive {
+            mergedWatching = ""
+            mergedMetric = fresh.audienceMetric == .unknown ? audienceMetric : fresh.audienceMetric
+        } else if !freshWatching.isEmpty {
+            mergedWatching = freshWatching
+            mergedMetric = fresh.audienceMetric
+        } else {
+            mergedWatching = watching
+            mergedMetric = audienceMetric
+        }
+
         return LiveRoom(
             platform: platform,
             roomId: fresh.roomId.isEmpty ? roomId : fresh.roomId,
@@ -94,9 +272,10 @@ struct LiveRoom: Identifiable, Hashable, Codable {
             nick: freshNick.isEmpty ? nick : freshNick,
             cover: freshCover.isEmpty ? cover : freshCover,
             avatar: freshAvatar.isEmpty ? avatar : freshAvatar,
-            watching: fresh.isLive ? (freshWatching.isEmpty ? watching : freshWatching) : "",
+            watching: mergedWatching,
             area: freshArea.isEmpty ? area : freshArea,
-            status: fresh.status
+            status: fresh.status,
+            audienceMetric: mergedMetric
         )
     }
 }
