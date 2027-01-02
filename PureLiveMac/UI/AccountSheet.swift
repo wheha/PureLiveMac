@@ -31,7 +31,7 @@ struct AccountSheet: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Text("登录后取流会携带该平台会话 Cookie（安全存储于 macOS 钥匙串），自动解锁并选用账号最高可用画质。未登录仍可正常观看可用画质。")
+                    Text("登录后取流会携带该平台会话 Cookie（以仅当前用户可读的私有权限本地保存），自动解锁并选用账号最高可用画质。未登录仍可正常观看可用画质。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

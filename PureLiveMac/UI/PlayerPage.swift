@@ -112,7 +112,14 @@ struct PlayerPage: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var preferences: AppPreferences
+    @EnvironmentObject private var commandCenter: AppCommandCenter
     @StateObject private var session = PlaybackSession()
+
+    @State private var playerOwnerID = UUID()
+    @State private var mediaRemote = MediaRemoteController()
+    @State private var osdIcon: String?
+    @State private var osdMessage: String?
+    @State private var osdDismissItem: DispatchWorkItem?
 
     @State private var detail: LiveRoom?
     @State private var qualities: [LiveQuality] = []
@@ -127,7 +134,130 @@ struct PlayerPage: View {
 
     private var activeRoom: LiveRoom { detail ?? room }
 
+    private struct PlayerCommandSyncKey: Equatable {
+        var isActive: Bool
+        var isFullScreen: Bool
+        var paused: Bool
+        var muted: Bool
+        var aspectFill: Bool
+        var canPiP: Bool
+        var isPiPActive: Bool
+        var isFavorite: Bool
+        var showStatsHUD: Bool
+        var qualityCount: Int
+        var lineCount: Int
+        var title: String
+        var nick: String
+    }
+
+    private var commandSyncKey: PlayerCommandSyncKey {
+        PlayerCommandSyncKey(
+            isActive: isActive,
+            isFullScreen: isFullScreen,
+            paused: session.paused,
+            muted: session.muted,
+            aspectFill: session.aspectFill,
+            canPiP: session.pipManager.isPiPPossible,
+            isPiPActive: session.pipManager.isPiPActive,
+            isFavorite: library.isFavorite(activeRoom),
+            showStatsHUD: showStatsHUD,
+            qualityCount: qualities.count,
+            lineCount: session.lines.count,
+            title: activeRoom.title,
+            nick: activeRoom.nick
+        )
+    }
+
     var body: some View {
+        playerObservedStage
+            .task(id: isActive) {
+                if isActive {
+                    wireCommandCenterIfActive()
+                    syncCommandCenterPlayerState()
+                    showStatsHUD = preferences.showStatsHUD
+                    session.setStatsEnabled(showStatsHUD)
+                    if session.statusText == "尚未播放" || session.statusText == "已休眠" || lastResolution == nil {
+                        await start()
+                    } else {
+                        revealControls()
+                        syncMediaRemote()
+                    }
+                } else {
+                    commandCenter.releasePlayerOwner(playerOwnerID)
+                    controlsAutoHide.cancel()
+                    clearOSD()
+                    session.setStatsEnabled(false)
+                    if !session.pipManager.isPiPActive {
+                        sleepPlayback()
+                    } else {
+                        syncMediaRemote()
+                    }
+                }
+            }
+            .onAppear {
+                showStatsHUD = preferences.showStatsHUD
+                session.setStatsEnabled(isActive && showStatsHUD)
+                session.setLatencyProfile(preferences.latencyProfile)
+                session.setAspectFill(preferences.preferredAspectFill)
+                if isActive {
+                    wireCommandCenterIfActive()
+                    syncCommandCenterPlayerState()
+                }
+                syncMediaRemote()
+            }
+            .onDisappear {
+                commandCenter.releasePlayerOwner(playerOwnerID)
+                controlsAutoHide.cancel()
+                clearOSD()
+                session.setStatsEnabled(false)
+                if !session.pipManager.isPiPActive {
+                    mediaRemote.deactivate()
+                    session.pipManager.reset()
+                    session.stop()
+                }
+            }
+    }
+
+    private var playerObservedStage: some View {
+        playerPreferenceStage
+            .onChange(of: session.pipManager.isPiPActive) { _, pipActive in
+                onPiPChanged?(pipActive)
+                if !pipActive && !isActive {
+                    sleepPlayback()
+                }
+            }
+            .onChange(of: commandSyncKey) { _, _ in
+                if isActive {
+                    wireCommandCenterIfActive()
+                    syncCommandCenterPlayerState()
+                }
+                syncMediaRemote()
+            }
+            .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
+                guard isActive else { return }
+                Task { await start() }
+            }
+    }
+
+    private var playerPreferenceStage: some View {
+        playerStage
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .onChange(of: preferences.latencyProfile) { _, newProfile in
+                session.setLatencyProfile(newProfile)
+            }
+            .onChange(of: preferences.showStatsHUD) { _, newValue in
+                showStatsHUD = newValue
+                session.setStatsEnabled(isActive && newValue)
+            }
+            .onChange(of: showStatsHUD) { _, newValue in
+                session.setStatsEnabled(isActive && newValue)
+            }
+    }
+
+    // MARK: - Composed Stage (split for fast SwiftUI type-checking)
+
+    private var playerStage: some View {
         ZStack {
             Color.black
 
@@ -144,160 +274,130 @@ struct PlayerPage: View {
             )
             .opacity(isActive || session.pipManager.isPiPActive ? 1 : 0)
 
-            if isActive && session.pipManager.isPiPActive {
-                VStack(spacing: 12) {
-                    Image(systemName: "pip.fill")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(.white.opacity(0.65))
-                    Text("正在画中画中播放")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
-                    Button("返回主窗口") {
-                        session.pipManager.stopPiP()
+            pipOverlay
+            stateOverlay
+            controlsOverlay
+            osdOverlay
+        }
+    }
+
+    @ViewBuilder
+    private var pipOverlay: some View {
+        if isActive && session.pipManager.isPiPActive {
+            VStack(spacing: 12) {
+                Image(systemName: "pip.fill")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.white.opacity(0.65))
+                Text("正在画中画中播放")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.88))
+                Button("返回主窗口") {
+                    session.pipManager.stopPiP()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.84))
+            .environment(\.colorScheme, .dark)
+        }
+    }
+
+    @ViewBuilder
+    private var stateOverlay: some View {
+        if isActive && loading {
+            VStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.regular)
+                Text("正在获取最高画质")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(AppleTheme.playerHUDFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
+            )
+            .environment(\.colorScheme, .dark)
+            .tint(.white)
+        } else if isActive, let error = errorText ?? session.errorText {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.yellow.opacity(0.9))
+                Text(error)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Button("重试") {
+                        Task { await start() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    Button("返回选台", action: leave)
+                        .buttonStyle(.bordered)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.84))
-                .environment(\.colorScheme, .dark)
             }
+            .padding(22)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(AppleTheme.playerHUDFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
+            )
+            .environment(\.colorScheme, .dark)
+        }
+    }
 
-            if isActive && loading {
-                VStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text("正在获取最高画质")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
+    @ViewBuilder
+    private var controlsOverlay: some View {
+        if isActive {
+            VStack(spacing: 0) {
+                if showControls || loading {
+                    topOverlayBar
+                        .transition(.opacity)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(AppleTheme.playerHUDFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
-                )
-                .environment(\.colorScheme, .dark)
-                .tint(.white)
-            } else if isActive, let error = errorText ?? session.errorText {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.yellow.opacity(0.9))
-                    Text(error)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                    HStack(spacing: 10) {
-                        Button("重试") {
-                            Task { await start() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button("返回选台", action: leave)
-                            .buttonStyle(.bordered)
+                HStack(alignment: .top) {
+                    if showStatsHUD {
+                        PlaybackStatsHUD(snapshot: session.stats)
+                            .padding(.leading, 20)
+                            .padding(.top, 10)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                     }
+                    Spacer()
                 }
-                .padding(22)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(AppleTheme.playerHUDFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
-                )
-                .environment(\.colorScheme, .dark)
+                Spacer(minLength: 0)
+                if showControls || errorText != nil || session.errorText != nil {
+                    bottomControlDock
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
             }
+            .environment(\.colorScheme, .dark)
+            .animation(.easeInOut(duration: 0.18), value: showControls)
+            .animation(.snappy(duration: 0.2), value: showStatsHUD)
+        }
+    }
 
-            if isActive {
-                VStack(spacing: 0) {
-                    if showControls || loading {
-                        topOverlayBar
-                            .transition(.opacity)
-                    }
-                    HStack(alignment: .top) {
-                        if showStatsHUD {
-                            PlaybackStatsHUD(snapshot: session.stats)
-                                .padding(.leading, 20)
-                                .padding(.top, 10)
-                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
-                        }
-                        Spacer()
-                    }
-                    Spacer(minLength: 0)
-                    if showControls || errorText != nil || session.errorText != nil {
-                        bottomControlDock
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 20)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-                }
-                .environment(\.colorScheme, .dark)
-                .animation(.easeInOut(duration: 0.18), value: showControls)
-                .animation(.snappy(duration: 0.2), value: showStatsHUD)
+    @ViewBuilder
+    private var osdOverlay: some View {
+        if isActive, let osdMessage {
+            VStack {
+                PlayerOSDBanner(icon: osdIcon, message: osdMessage)
+                    .padding(.top, isFullScreen ? 68 : 58)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                Spacer(minLength: 0)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
-        .background(
-            PlayerKeyMonitor(isActive: isActive) { action in
-                handleShortcut(action)
-            }
-        )
-        .onAppear {
-            showStatsHUD = preferences.showStatsHUD
-            session.setStatsEnabled(isActive && showStatsHUD)
-            session.setLatencyProfile(preferences.latencyProfile)
-            session.setAspectFill(preferences.preferredAspectFill)
-        }
-        .onChange(of: preferences.latencyProfile) { _, newProfile in
-            session.setLatencyProfile(newProfile)
-        }
-        .onChange(of: preferences.showStatsHUD) { _, newValue in
-            showStatsHUD = newValue
-            session.setStatsEnabled(isActive && newValue)
-        }
-        .onChange(of: showStatsHUD) { _, newValue in
-            session.setStatsEnabled(isActive && newValue)
-        }
-        .onChange(of: session.pipManager.isPiPActive) { _, pipActive in
-            onPiPChanged?(pipActive)
-            if !pipActive && !isActive {
-                sleepPlayback()
-            }
-        }
-        .task(id: isActive) {
-            if isActive {
-                showStatsHUD = preferences.showStatsHUD
-                session.setStatsEnabled(showStatsHUD)
-                if session.statusText == "尚未播放" || session.statusText == "已休眠" || lastResolution == nil {
-                    await start()
-                } else {
-                    revealControls()
-                }
-            } else {
-                controlsAutoHide.cancel()
-                session.setStatsEnabled(false)
-                if !session.pipManager.isPiPActive {
-                    sleepPlayback()
-                }
-            }
-        }
-        .onChange(of: accounts.accounts[room.platform]?.cookie ?? "") { _, _ in
-            guard isActive else { return }
-            Task { await start() }
-        }
-        .onDisappear {
-            controlsAutoHide.cancel()
-            session.setStatsEnabled(false)
-            if !session.pipManager.isPiPActive {
-                session.pipManager.reset()
-                session.stop()
-            }
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.16), value: osdMessage)
         }
     }
 
@@ -339,7 +439,7 @@ struct PlayerPage: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(library.isFavorite(activeRoom) ? "取消关注" : "关注")
+            .help(library.isFavorite(activeRoom) ? "取消关注 (⌘D / S)" : "关注 (⌘D / S)")
 
             Spacer(minLength: 16)
 
@@ -354,7 +454,7 @@ struct PlayerPage: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("诊断信息 (I)")
+            .help("诊断信息 (I / ⌘I)")
         }
         .padding(.horizontal, 20)
         .padding(.top, isFullScreen ? 22 : 14)
@@ -432,7 +532,7 @@ struct PlayerPage: View {
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("回到直播前沿")
+            .help("回到直播前沿 (L)")
 
             Spacer(minLength: 10)
 
@@ -469,7 +569,7 @@ struct PlayerPage: View {
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("切换画质")
+                .help("切换画质 (Q)")
             }
 
             Menu {
@@ -547,7 +647,7 @@ struct PlayerPage: View {
             }
             .buttonStyle(.plain)
             .disabled(!session.pipManager.isPiPPossible && !session.pipManager.isPiPActive)
-            .help("画中画 (P)")
+            .help("画中画 (P / ⌃⌘P)")
 
             Button {
                 toggleFullScreen()
@@ -560,7 +660,7 @@ struct PlayerPage: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isFullScreen ? "退出全屏 (F / Esc)" : "全屏 (F)")
+            .help(isFullScreen ? "退出全屏 (F / ⌃⌘F / Esc)" : "全屏 (F / ⌃⌘F)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -634,38 +734,184 @@ struct PlayerPage: View {
         }
     }
 
-    private func handleShortcut(_ action: PlayerShortcutAction) {
-        switch action {
-        case .togglePause:
-            session.togglePause()
-            revealControls()
-        case .toggleMute:
-            session.toggleMute()
-            revealControls()
-        case .toggleFullScreen:
-            toggleFullScreen()
-        case .togglePiP:
-            session.pipManager.togglePiP()
-        case .reload:
-            session.reloadCurrentLine()
-            revealControls()
-        case .toggleStats:
+    private func wireCommandCenterIfActive() {
+        guard isActive else { return }
+        commandCenter.claimPlayerOwner(playerOwnerID)
+        commandCenter.onPlayerTogglePause = { togglePauseWithOSD() }
+        commandCenter.onPlayerToggleMute = { toggleMuteWithOSD() }
+        commandCenter.onPlayerVolumeDelta = { adjustVolumeWithOSD($0) }
+        commandCenter.onPlayerJumpToLiveEdge = { jumpToLiveEdgeWithOSD() }
+        commandCenter.onPlayerCycleQuality = { cycleQuality() }
+        commandCenter.onPlayerNextLine = { nextLine() }
+        commandCenter.onPlayerToggleAspectFill = { toggleAspectFillWithOSD() }
+        commandCenter.onPlayerTogglePiP = { session.pipManager.togglePiP() }
+        commandCenter.onPlayerToggleFavorite = { toggleFavoriteWithOSD() }
+        commandCenter.onPlayerToggleStats = {
             showStatsHUD.toggle()
-        case .volumeDelta(let delta):
-            session.setVolume(session.volume + delta)
-            revealControls()
-        case .escape:
-            if isFullScreen {
-                toggleFullScreen()
-            } else if let window = NSApp.keyWindow, window.styleMask.contains(.fullScreen) {
-                window.toggleFullScreen(nil)
-            } else {
-                leave()
+            showOSD(showStatsHUD ? "已显示诊断信息" : "已隐藏诊断信息", systemImage: "info.circle")
+        }
+        commandCenter.onPlayerToggleFullScreen = { toggleFullScreen() }
+        commandCenter.onPlayerEscape = { handleEscape() }
+        commandCenter.onPlayerReload = { reloadCurrentLineWithOSD() }
+        commandCenter.onPlayerOSD = { message, icon in
+            showOSD(message, systemImage: icon)
+        }
+    }
+
+    private func syncCommandCenterPlayerState() {
+        guard isActive else { return }
+        commandCenter.canPiP = session.pipManager.isPiPPossible
+        commandCenter.isPiPActive = session.pipManager.isPiPActive
+        commandCenter.isPaused = session.paused
+        commandCenter.isMuted = session.muted
+        commandCenter.isAspectFill = session.aspectFill
+        commandCenter.isCurrentRoomFavorite = library.isFavorite(activeRoom)
+        commandCenter.isStatsHUDVisible = showStatsHUD
+        commandCenter.hasMultipleQualities = qualities.count > 1
+        commandCenter.hasMultipleLines = session.lines.count > 1
+    }
+
+    private func syncMediaRemote() {
+        let shouldExpose = (isActive || session.pipManager.isPiPActive)
+            && lastResolution != nil
+            && errorText == nil
+            && session.errorText == nil
+        guard shouldExpose else {
+            mediaRemote.deactivate()
+            return
+        }
+        let artist = activeRoom.nick.isEmpty ? activeRoom.platform.title : activeRoom.nick
+        mediaRemote.activate(
+            title: activeRoom.title,
+            artist: artist,
+            isPaused: session.paused,
+            onTogglePause: {
+                togglePauseWithOSD()
+            },
+            onSetPaused: { paused in
+                session.setPaused(paused)
+                if isActive {
+                    showOSD(paused ? "已暂停" : "继续播放", systemImage: paused ? "pause.fill" : "play.fill")
+                    revealControls()
+                }
             }
+        )
+    }
+
+    private func showOSD(_ message: String, systemImage: String) {
+        guard isActive else { return }
+        osdDismissItem?.cancel()
+        osdIcon = systemImage
+        osdMessage = message
+        let item = DispatchWorkItem { [message] in
+            MainActor.assumeIsolated {
+                if osdMessage == message {
+                    osdMessage = nil
+                    osdIcon = nil
+                }
+            }
+        }
+        osdDismissItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15, execute: item)
+    }
+
+    private func clearOSD() {
+        osdDismissItem?.cancel()
+        osdDismissItem = nil
+        osdMessage = nil
+        osdIcon = nil
+    }
+
+    private func togglePauseWithOSD() {
+        session.togglePause()
+        showOSD(session.paused ? "已暂停" : "继续播放", systemImage: session.paused ? "pause.fill" : "play.fill")
+        revealControls()
+    }
+
+    private func toggleMuteWithOSD() {
+        session.toggleMute()
+        showOSD(session.muted ? "已静音" : "取消静音", systemImage: volumeIcon)
+        revealControls()
+    }
+
+    private func adjustVolumeWithOSD(_ delta: Float) {
+        session.setVolume(session.volume + delta)
+        let percent = Int((session.volume * 100).rounded())
+        showOSD("音量 \(percent)%", systemImage: volumeIcon)
+        revealControls()
+    }
+
+    private func jumpToLiveEdgeWithOSD() {
+        session.jumpToLiveEdge()
+        showOSD("已回到直播前沿", systemImage: "dot.radiowaves.left.and.right")
+        revealControls()
+    }
+
+    private func cycleQuality() {
+        guard !qualities.isEmpty else { return }
+        guard qualities.count > 1 else {
+            showOSD("当前仅有一个可用画质", systemImage: "tv")
+            revealControls()
+            return
+        }
+        let currentIndex = qualities.firstIndex(where: { $0.id == selectedQuality?.id })
+            ?? qualities.firstIndex(where: { $0.name == session.qualityName })
+            ?? 0
+        let next = qualities[(currentIndex + 1) % qualities.count]
+        selectedQuality = next
+        showOSD("画质：\(next.name)", systemImage: "sparkles.tv")
+        revealControls()
+        Task { await play(next) }
+    }
+
+    private func nextLine() {
+        guard !session.lines.isEmpty else { return }
+        guard session.lines.count > 1 else {
+            showOSD("当前仅有一条可用线路", systemImage: "network")
+            revealControls()
+            return
+        }
+        let next = (session.lineIndex + 1) % session.lines.count
+        session.selectLine(next)
+        showOSD("线路：\(session.lines[next].displayLabel)", systemImage: "network")
+        revealControls()
+    }
+
+    private func toggleAspectFillWithOSD() {
+        session.toggleAspectFill()
+        showOSD(
+            session.aspectFill ? "铺满画面" : "适应窗口",
+            systemImage: session.aspectFill ? "arrow.up.left.and.arrow.down.right" : "rectangle.inset.filled"
+        )
+        revealControls()
+    }
+
+    private func toggleFavoriteWithOSD() {
+        library.toggleFavorite(activeRoom)
+        syncCommandCenterPlayerState()
+        let isFav = library.isFavorite(activeRoom)
+        showOSD(isFav ? "已关注主播" : "已取消关注", systemImage: isFav ? "heart.fill" : "heart")
+        revealControls()
+    }
+
+    private func reloadCurrentLineWithOSD() {
+        session.reloadCurrentLine()
+        showOSD("正在重连线路", systemImage: "arrow.clockwise")
+        revealControls()
+    }
+
+    private func handleEscape() {
+        if isFullScreen {
+            toggleFullScreen()
+        } else if let window = NSApp.keyWindow, window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+        } else {
+            leave()
         }
     }
 
     private func leave() {
+        mediaRemote.deactivate()
         session.pipManager.stopPiP()
         session.stop()
         onBack()
@@ -673,6 +919,8 @@ struct PlayerPage: View {
 
     private func sleepPlayback() {
         controlsAutoHide.cancel()
+        clearOSD()
+        mediaRemote.deactivate()
         session.setStatsEnabled(false)
         loading = false
         lastResolution = nil
@@ -701,6 +949,7 @@ struct PlayerPage: View {
                 return
             }
             qualities = list.sorted { $0.sort > $1.sort }
+            syncCommandCenterPlayerState()
             guard let best = SiteRegistry.highestQuality(in: qualities) else {
                 throw SiteError.message("没有可用画质")
             }
@@ -708,9 +957,14 @@ struct PlayerPage: View {
             await play(best)
         } catch {
             errorText = error.localizedDescription
+            syncMediaRemote()
         }
         loading = false
-        if isActive { revealControls() }
+        if isActive {
+            revealControls()
+            syncCommandCenterPlayerState()
+            syncMediaRemote()
+        }
     }
 
     private func play(_ quality: LiveQuality) async {
@@ -746,8 +1000,11 @@ struct PlayerPage: View {
             if let granted = qualities.first(where: { $0.name == resolution.appliedQualityName }) {
                 selectedQuality = granted
             }
+            syncCommandCenterPlayerState()
+            syncMediaRemote()
         } catch {
             errorText = error.localizedDescription
+            syncMediaRemote()
         }
         loading = false
     }
@@ -810,135 +1067,35 @@ private struct PlaybackStatsHUD: View {
     }
 }
 
-// MARK: - Scoped Keyboard Shortcut Monitor
+// MARK: - Lightweight Action OSD
 
-private enum PlayerShortcutAction {
-    case togglePause
-    case toggleMute
-    case toggleFullScreen
-    case togglePiP
-    case reload
-    case toggleStats
-    case volumeDelta(Float)
-    case escape
-}
+private struct PlayerOSDBanner: View {
+    let icon: String?
+    let message: String
 
-private struct PlayerKeyMonitor: NSViewRepresentable {
-    var isActive: Bool
-    var onAction: (PlayerShortcutAction) -> Void
-
-    func makeNSView(context: Context) -> MonitorView {
-        let view = MonitorView()
-        view.isActive = isActive
-        view.onAction = onAction
-        return view
-    }
-
-    func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.isActive = isActive
-        nsView.onAction = onAction
-    }
-
-    final class MonitorView: NSView {
-        var isActive = false {
-            didSet {
-                if oldValue != isActive {
-                    syncMonitor()
-                }
+    var body: some View {
+        HStack(spacing: 8) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.95))
             }
+            Text(message)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
         }
-        var onAction: ((PlayerShortcutAction) -> Void)?
-        nonisolated(unsafe) private var monitor: Any?
-
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            nil
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            syncMonitor()
-        }
-
-        override func removeFromSuperview() {
-            removeMonitor()
-            super.removeFromSuperview()
-        }
-
-        deinit {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-            }
-        }
-
-        private func syncMonitor() {
-            if isActive && window != nil {
-                guard monitor == nil else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard let self, self.isActive else { return event }
-                    if self.handle(event) {
-                        return nil
-                    }
-                    return event
-                }
-            } else {
-                removeMonitor()
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-
-        private func handle(_ event: NSEvent) -> Bool {
-            if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
-                return false
-            }
-            if let attachedSheet = NSApp.keyWindow?.attachedSheet, attachedSheet.isVisible {
-                return false
-            }
-            let disallowed: NSEvent.ModifierFlags = [.command, .control, .option]
-            if !event.modifierFlags.intersection(disallowed).isEmpty {
-                return false
-            }
-            switch event.keyCode {
-            case 49: // Space
-                onAction?(.togglePause)
-                return true
-            case 53: // Escape
-                onAction?(.escape)
-                return true
-            case 126: // Up arrow
-                onAction?(.volumeDelta(0.1))
-                return true
-            case 125: // Down arrow
-                onAction?(.volumeDelta(-0.1))
-                return true
-            default:
-                break
-            }
-            guard let chars = event.charactersIgnoringModifiers?.lowercased() else { return false }
-            switch chars {
-            case "m":
-                onAction?(.toggleMute)
-                return true
-            case "f":
-                onAction?(.toggleFullScreen)
-                return true
-            case "p":
-                onAction?(.togglePiP)
-                return true
-            case "r":
-                onAction?(.reload)
-                return true
-            case "i":
-                onAction?(.toggleStats)
-                return true
-            default:
-                return false
-            }
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            Capsule(style: .continuous)
+                .fill(AppleTheme.playerHUDFill)
+                .shadow(color: .black.opacity(0.28), radius: 6, x: 0, y: 3)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(AppleTheme.playerHUDBorder, lineWidth: 0.5)
+        )
+        .environment(\.colorScheme, .dark)
     }
 }

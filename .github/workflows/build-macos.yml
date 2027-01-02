@@ -41,6 +41,7 @@ jobs:
             -only-testing:PureLiveMacTests/FLVDemuxerTests \
             -only-testing:PureLiveMacTests/LiveSyncControllerTests \
             -only-testing:PureLiveMacTests/CategoryChipBarTests \
+            -only-testing:PureLiveMacTests/ShortcutTests \
             test
 
       - name: Run live network smoke tests (advisory)

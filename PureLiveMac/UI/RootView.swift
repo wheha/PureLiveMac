@@ -35,11 +35,15 @@ struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var accounts: AccountStore
     @EnvironmentObject private var preferences: AppPreferences
+    @EnvironmentObject private var commandCenter: AppCommandCenter
+
+    @FocusState private var searchFieldFocused: Bool
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var windowBox = WeakWindowBox()
     @State private var isWindowFullScreen = false
     @State private var isVideoFullScreen = false
+    @State private var isAlwaysOnTop = false
     @State private var enteredOSFullScreenForVideo = false
     @State private var savedColumnVisibility: NavigationSplitViewVisibility = .all
     @State private var activeSection: SidebarDestination = .platform(.bilibili)
@@ -59,6 +63,7 @@ struct RootView: View {
 
     @State private var showAccounts = false
     @State private var showSettings = false
+    @State private var showShortcuts = false
     @State private var libraryRefreshTask: Task<Void, Never>?
     @State private var refreshingLibrary = false
 
@@ -117,12 +122,31 @@ struct RootView: View {
                 }
         }
         .background(
-            WindowChromeInstaller(
-                appearanceMode: preferences.appearanceMode,
-                isVideoFullScreen: isVideoFullScreen,
-                onWindowFullScreenChange: handleWindowFullScreenChange,
-                onWindowResolved: { windowBox.window = $0 }
-            )
+            ZStack {
+                WindowChromeInstaller(
+                    appearanceMode: preferences.appearanceMode,
+                    isVideoFullScreen: isVideoFullScreen,
+                    isAlwaysOnTop: isAlwaysOnTop,
+                    onWindowFullScreenChange: handleWindowFullScreenChange,
+                    onWindowResolved: { windowBox.window = $0 }
+                )
+                WindowShortcutMonitor { stroke, isTextInputFocused, hasAttachedSheet in
+                    let context = ShortcutKeyContext(
+                        isWatching: watching,
+                        isFullScreen: isVideoFullScreen,
+                        showsChips: showsChips,
+                        isSearching: searching || !searchText.isEmpty,
+                        openedRoomCount: openedRooms.count,
+                        isTextInputFocused: isTextInputFocused,
+                        hasAttachedSheet: hasAttachedSheet
+                    )
+                    guard let action = ShortcutResolver.resolve(stroke, context: context) else {
+                        return false
+                    }
+                    commandCenter.dispatch(action)
+                    return true
+                }
+            }
             .frame(width: 0, height: 0)
         )
         .preferredColorScheme(preferredScheme)
@@ -134,9 +158,43 @@ struct RootView: View {
             SettingsSheet(showsDoneButton: true)
                 .environmentObject(preferences)
         }
+        .sheet(isPresented: $showShortcuts) {
+            ShortcutsSheet()
+        }
+        .onAppear {
+            wireCommandCenter()
+            syncCommandCenterState()
+        }
+        .onChange(of: rootCommandSyncKey) { _, _ in syncCommandCenterState() }
         .task { await loadAllCategories() }
         .task(id: reloadKey) { await reload(clearFirst: true) }
         .task { await runScreenshotDemoIfNeeded() }
+    }
+
+    private struct RootCommandSyncKey: Equatable {
+        var selectedRoomID: String?
+        var isVideoFullScreen: Bool
+        var isAlwaysOnTop: Bool
+        var openedRoomCount: Int
+        var searchFieldFocused: Bool
+        var searching: Bool
+        var activeSection: SidebarDestination
+        var categoryCount: Int
+        var platform: LivePlatform
+    }
+
+    private var rootCommandSyncKey: RootCommandSyncKey {
+        RootCommandSyncKey(
+            selectedRoomID: selectedRoomID,
+            isVideoFullScreen: isVideoFullScreen,
+            isAlwaysOnTop: isAlwaysOnTop,
+            openedRoomCount: openedRooms.count,
+            searchFieldFocused: searchFieldFocused,
+            searching: searching,
+            activeSection: activeSection,
+            categoryCount: categories.count,
+            platform: platform
+        )
     }
 
     private var reloadKey: String {
@@ -298,7 +356,7 @@ struct RootView: View {
                     } label: {
                         Label("返回", systemImage: "chevron.left")
                     }
-                    .help("返回浏览 (Esc)")
+                    .help("返回浏览 (⌘[ / Esc)")
 
                     Text(activeRoom.nick.isEmpty ? activeRoom.title : activeRoom.nick)
                         .font(.system(size: 13.5, weight: .medium))
@@ -327,9 +385,18 @@ struct RootView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .keyboardShortcut("r", modifiers: .command)
                 .help("刷新 (⌘R)")
                 .disabled(loading || refreshingLibrary)
+            }
+
+            if (watching || isAlwaysOnTop) && !isVideoFullScreen {
+                Button {
+                    toggleAlwaysOnTop()
+                } label: {
+                    Image(systemName: isAlwaysOnTop ? "pin.fill" : "pin")
+                        .foregroundStyle(isAlwaysOnTop ? AppleTheme.accentBlue : .primary)
+                }
+                .help(isAlwaysOnTop ? "取消窗口置顶 (⌃⌘T)" : "窗口置顶 (⌃⌘T)")
             }
 
             Button {
@@ -337,7 +404,6 @@ struct RootView: View {
             } label: {
                 Image(systemName: "gearshape")
             }
-            .keyboardShortcut(",", modifiers: .command)
             .help("设置 (⌘,)")
 
             Button {
@@ -346,7 +412,7 @@ struct RootView: View {
                 Image(systemName: loggedInCount > 0 ? "person.crop.circle.fill" : "person.crop.circle")
                     .foregroundStyle(loggedInCount > 0 ? AppleTheme.accentBlue : .primary)
             }
-            .help(loggedInCount > 0 ? "已登录 \(loggedInCount) 个平台" : "登录平台账号")
+            .help(loggedInCount > 0 ? "已登录 \(loggedInCount) 个平台 (⇧⌘A)" : "登录平台账号 (⇧⌘A)")
         }
     }
 
@@ -359,6 +425,7 @@ struct RootView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .frame(width: 150)
+                .focused($searchFieldFocused)
                 .onSubmit {
                     Task { await search() }
                 }
@@ -638,6 +705,116 @@ struct RootView: View {
         selectedRoomID = nil
     }
 
+    private func wireCommandCenter() {
+        commandCenter.onSelectPlatform = { selectPlatform($0) }
+        commandCenter.onSelectFavorites = { selectCollection(.favorites) }
+        commandCenter.onSelectHistory = { selectCollection(.history) }
+        commandCenter.onFocusSearch = { focusSearch() }
+        commandCenter.onRefresh = { refreshCurrentView() }
+        commandCenter.onReturnToBrowse = { returnToBrowse() }
+        commandCenter.onCloseActiveRoom = { closeActiveRoom() }
+        commandCenter.onPreviousOpenedRoom = { switchOpenedRoom(step: -1) }
+        commandCenter.onNextOpenedRoom = { switchOpenedRoom(step: 1) }
+        commandCenter.onPreviousCategory = { cycleCategory(step: -1) }
+        commandCenter.onNextCategory = { cycleCategory(step: 1) }
+        commandCenter.onExitSearch = { exitSearch() }
+        commandCenter.onToggleSidebar = { toggleSidebar() }
+        commandCenter.onToggleAlwaysOnTop = { toggleAlwaysOnTop() }
+        commandCenter.onOpenSettings = { showSettings = true }
+        commandCenter.onOpenAccounts = { showAccounts = true }
+        commandCenter.onToggleShortcutsHelp = { showShortcuts.toggle() }
+    }
+
+    private func syncCommandCenterState() {
+        commandCenter.isWatching = watching
+        commandCenter.isVideoFullScreen = isVideoFullScreen
+        commandCenter.isAlwaysOnTop = isAlwaysOnTop
+        commandCenter.canToggleSidebar = !isVideoFullScreen
+        commandCenter.canCycleCategories = !watching && showsChips && !searchFieldFocused && chips.count > 1
+        commandCenter.openedRoomCount = openedRooms.count
+    }
+
+    private func toggleSidebar() {
+        guard !isVideoFullScreen else { return }
+        columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+    }
+
+    private func toggleAlwaysOnTop() {
+        guard !isVideoFullScreen else { return }
+        isAlwaysOnTop.toggle()
+        WindowChromeInstaller.apply(
+            to: windowBox.window ?? NSApp.keyWindow,
+            appearanceMode: preferences.appearanceMode,
+            isVideoFullScreen: isVideoFullScreen,
+            isAlwaysOnTop: isAlwaysOnTop
+        )
+        if watching {
+            commandCenter.postPlayerOSD(
+                isAlwaysOnTop ? "窗口已置顶" : "已取消窗口置顶",
+                systemImage: isAlwaysOnTop ? "pin.fill" : "pin.slash"
+            )
+        }
+    }
+
+    private func focusSearch() {
+        if watching {
+            returnToBrowse()
+        }
+        DispatchQueue.main.async {
+            searchFieldFocused = true
+        }
+    }
+
+    private func exitSearch() {
+        let wasSearching = searching
+        searchText = ""
+        searchFieldFocused = false
+        (windowBox.window ?? NSApp.keyWindow)?.makeFirstResponder(nil)
+        if wasSearching {
+            searching = false
+            Task { await reload(clearFirst: true) }
+        }
+    }
+
+    private func refreshCurrentView() {
+        if watching {
+            commandCenter.onPlayerReload?()
+        } else {
+            Task {
+                if searching {
+                    await search()
+                } else {
+                    await reload(clearFirst: false)
+                }
+            }
+        }
+    }
+
+    private func closeActiveRoom() {
+        guard let activeRoom else { return }
+        closeTab(activeRoom)
+    }
+
+    private func switchOpenedRoom(step: Int) {
+        guard openedRooms.count >= 2 else { return }
+        guard let currentID = selectedRoomID,
+              let currentIndex = openedRooms.firstIndex(where: { $0.id == currentID }) else {
+            selectedRoomID = step >= 0 ? openedRooms.first?.id : openedRooms.last?.id
+            return
+        }
+        let nextIndex = (currentIndex + step + openedRooms.count) % openedRooms.count
+        selectedRoomID = openedRooms[nextIndex].id
+    }
+
+    private func cycleCategory(step: Int) {
+        guard !watching, showsChips else { return }
+        let list = chips
+        guard list.count > 1 else { return }
+        let currentIndex = list.firstIndex(where: { $0.id == chip.id }) ?? 0
+        let nextIndex = (currentIndex + step + list.count) % list.count
+        selectChip(id: list[nextIndex].id)
+    }
+
     // MARK: - Video-Only Fullscreen Lifecycle
 
     private func toggleVideoFullScreen() {
@@ -660,7 +837,12 @@ struct RootView: View {
             columnVisibility = .detailOnly
         }
         let window = windowBox.window ?? NSApp.keyWindow
-        WindowChromeInstaller.apply(to: window, appearanceMode: preferences.appearanceMode, isVideoFullScreen: true)
+        WindowChromeInstaller.apply(
+            to: window,
+            appearanceMode: preferences.appearanceMode,
+            isVideoFullScreen: true,
+            isAlwaysOnTop: isAlwaysOnTop
+        )
         if let window, !window.styleMask.contains(.fullScreen) {
             enteredOSFullScreenForVideo = true
             window.toggleFullScreen(nil)
@@ -684,7 +866,12 @@ struct RootView: View {
         enteredOSFullScreenForVideo = false
         columnVisibility = savedColumnVisibility
         let window = windowBox.window ?? NSApp.keyWindow
-        WindowChromeInstaller.apply(to: window, appearanceMode: preferences.appearanceMode, isVideoFullScreen: false)
+        WindowChromeInstaller.apply(
+            to: window,
+            appearanceMode: preferences.appearanceMode,
+            isVideoFullScreen: false,
+            isAlwaysOnTop: isAlwaysOnTop
+        )
     }
 
     private func handleWindowFullScreenChange(_ entering: Bool) {
@@ -697,7 +884,8 @@ struct RootView: View {
             WindowChromeInstaller.apply(
                 to: windowBox.window ?? NSApp.keyWindow,
                 appearanceMode: preferences.appearanceMode,
-                isVideoFullScreen: true
+                isVideoFullScreen: true,
+                isAlwaysOnTop: isAlwaysOnTop
             )
         } else if !entering && isVideoFullScreen {
             restoreChromeAfterVideoFullScreen()

@@ -4,6 +4,7 @@ import SwiftUI
 struct WindowChromeInstaller: NSViewRepresentable {
     var appearanceMode: AppearanceMode
     var isVideoFullScreen: Bool
+    var isAlwaysOnTop: Bool = false
     var onWindowFullScreenChange: (Bool) -> Void
     var onWindowResolved: ((NSWindow) -> Void)? = nil
 
@@ -12,7 +13,12 @@ struct WindowChromeInstaller: NSViewRepresentable {
         view.onWindowFullScreenChange = onWindowFullScreenChange
         view.onWindowResolved = onWindowResolved
         view.onWindow = { window in
-            Self.apply(to: window, appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
+            Self.apply(
+                to: window,
+                appearanceMode: appearanceMode,
+                isVideoFullScreen: isVideoFullScreen,
+                isAlwaysOnTop: isAlwaysOnTop
+            )
         }
         return view
     }
@@ -21,12 +27,26 @@ struct WindowChromeInstaller: NSViewRepresentable {
         nsView.onWindowFullScreenChange = onWindowFullScreenChange
         nsView.onWindowResolved = onWindowResolved
         nsView.onWindow = { window in
-            Self.apply(to: window, appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
+            Self.apply(
+                to: window,
+                appearanceMode: appearanceMode,
+                isVideoFullScreen: isVideoFullScreen,
+                isAlwaysOnTop: isAlwaysOnTop
+            )
         }
-        nsView.applyIfNeeded(appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
+        nsView.applyIfNeeded(
+            appearanceMode: appearanceMode,
+            isVideoFullScreen: isVideoFullScreen,
+            isAlwaysOnTop: isAlwaysOnTop
+        )
     }
 
-    static func apply(to window: NSWindow?, appearanceMode: AppearanceMode, isVideoFullScreen: Bool = false) {
+    static func apply(
+        to window: NSWindow?,
+        appearanceMode: AppearanceMode,
+        isVideoFullScreen: Bool = false,
+        isAlwaysOnTop: Bool = false
+    ) {
         guard let window else { return }
 
         let targetAppearanceName: NSAppearance.Name?
@@ -47,6 +67,11 @@ struct WindowChromeInstaller: NSViewRepresentable {
         }
         if !window.collectionBehavior.contains(.fullScreenPrimary) {
             window.collectionBehavior.insert(.fullScreenPrimary)
+        }
+
+        let targetLevel: NSWindow.Level = (isAlwaysOnTop && !isVideoFullScreen) ? .floating : .normal
+        if window.level != targetLevel {
+            window.level = targetLevel
         }
 
         if isVideoFullScreen {
@@ -93,6 +118,7 @@ final class ChromeAnchorView: NSView {
     private weak var observedWindow: NSWindow?
     private var lastAppliedAppearance: AppearanceMode?
     private var lastAppliedFullScreen: Bool?
+    private var lastAppliedAlwaysOnTop: Bool?
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -106,6 +132,7 @@ final class ChromeAnchorView: NSView {
         if windowChanged {
             lastAppliedAppearance = nil
             lastAppliedFullScreen = nil
+            lastAppliedAlwaysOnTop = nil
         }
         if let window {
             observedWindow = window
@@ -117,14 +144,22 @@ final class ChromeAnchorView: NSView {
         onWindow?(window)
     }
 
-    func applyIfNeeded(appearanceMode: AppearanceMode, isVideoFullScreen: Bool) {
+    func applyIfNeeded(appearanceMode: AppearanceMode, isVideoFullScreen: Bool, isAlwaysOnTop: Bool) {
         guard let window else { return }
-        if lastAppliedAppearance == appearanceMode && lastAppliedFullScreen == isVideoFullScreen {
+        if lastAppliedAppearance == appearanceMode
+            && lastAppliedFullScreen == isVideoFullScreen
+            && lastAppliedAlwaysOnTop == isAlwaysOnTop {
             return
         }
         lastAppliedAppearance = appearanceMode
         lastAppliedFullScreen = isVideoFullScreen
-        WindowChromeInstaller.apply(to: window, appearanceMode: appearanceMode, isVideoFullScreen: isVideoFullScreen)
+        lastAppliedAlwaysOnTop = isAlwaysOnTop
+        WindowChromeInstaller.apply(
+            to: window,
+            appearanceMode: appearanceMode,
+            isVideoFullScreen: isVideoFullScreen,
+            isAlwaysOnTop: isAlwaysOnTop
+        )
     }
 
     override func removeFromSuperview() {

@@ -46,6 +46,10 @@
 		000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000138 /* LiveSyncControllerTests.swift */; };
 		00000000000000000000013B /* NativeChipStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013A /* NativeChipStrip.swift */; };
 		00000000000000000000013D /* CategoryChipBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013C /* CategoryChipBarTests.swift */; };
+		00000000000000000000013F /* MediaRemoteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013E /* MediaRemoteController.swift */; };
+		000000000000000000000141 /* AppCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000140 /* AppCommands.swift */; };
+		000000000000000000000143 /* ShortcutsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000142 /* ShortcutsSheet.swift */; };
+		000000000000000000000145 /* ShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000144 /* ShortcutTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -102,6 +106,10 @@
 		000000000000000000000138 /* LiveSyncControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSyncControllerTests.swift; sourceTree = "<group>"; };
 		00000000000000000000013A /* NativeChipStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChipStrip.swift; sourceTree = "<group>"; };
 		00000000000000000000013C /* CategoryChipBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryChipBarTests.swift; sourceTree = "<group>"; };
+		00000000000000000000013E /* MediaRemoteController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteController.swift; sourceTree = "<group>"; };
+		000000000000000000000140 /* AppCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCommands.swift; sourceTree = "<group>"; };
+		000000000000000000000142 /* ShortcutsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutsSheet.swift; sourceTree = "<group>"; };
+		000000000000000000000144 /* ShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -169,6 +177,7 @@
 				000000000000000000000087 /* FLVDemuxer.swift */,
 				000000000000000000000088 /* LiveSyncController.swift */,
 				000000000000000000000089 /* PiPManager.swift */,
+				00000000000000000000013E /* MediaRemoteController.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -186,6 +195,8 @@
 				00000000000000000000008A /* AppleTheme.swift */,
 				00000000000000000000008B /* SettingsSheet.swift */,
 				00000000000000000000013A /* NativeChipStrip.swift */,
+				000000000000000000000140 /* AppCommands.swift */,
+				000000000000000000000142 /* ShortcutsSheet.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -211,6 +222,7 @@
 				000000000000000000000136 /* FLVDemuxerTests.swift */,
 				000000000000000000000138 /* LiveSyncControllerTests.swift */,
 				00000000000000000000013C /* CategoryChipBarTests.swift */,
+				000000000000000000000144 /* ShortcutTests.swift */,
 			);
 			path = PureLiveMacTests;
 			sourceTree = "<group>";
@@ -317,10 +329,13 @@
 				0000000000000000000000E5 /* AppleTheme.swift in Sources */,
 				0000000000000000000000E6 /* SettingsSheet.swift in Sources */,
 				00000000000000000000013B /* NativeChipStrip.swift in Sources */,
+				00000000000000000000013F /* MediaRemoteController.swift in Sources */,
+				000000000000000000000141 /* AppCommands.swift in Sources */,
+				000000000000000000000143 /* ShortcutsSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */, 000000000000000000000137 /* FLVDemuxerTests.swift in Sources */, 000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */, 00000000000000000000013D /* CategoryChipBarTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000012D /* QualitySelectionTests.swift in Sources */, 00000000000000000000012F /* SiteResolveTests.swift in Sources */, 000000000000000000000131 /* PlaybackSmokeTests.swift in Sources */, 000000000000000000000133 /* AudioTimingTests.swift in Sources */, 000000000000000000000135 /* LoginQualityTests.swift in Sources */, 000000000000000000000137 /* FLVDemuxerTests.swift in Sources */, 000000000000000000000139 /* LiveSyncControllerTests.swift in Sources */, 00000000000000000000013D /* CategoryChipBarTests.swift in Sources */, 000000000000000000000145 /* ShortcutTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
