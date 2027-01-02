@@ -9,10 +9,15 @@ protocol LiveSite: AnyObject {
     func detail(for room: LiveRoom) async throws -> LiveRoom
     func qualities(for room: LiveRoom) async throws -> [LiveQuality]
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution
+    func refreshAudience(for room: LiveRoom) async -> AudienceRefreshResult
     func resetSession()
 }
 
 extension LiveSite {
+    func refreshAudience(for room: LiveRoom) async -> AudienceRefreshResult {
+        .transientFailure
+    }
+
     func resetSession() {}
 }
 

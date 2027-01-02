@@ -61,7 +61,7 @@ Every PR opened by Antigravity should include:
 
 ## 4. Reference macOS Build, Test & Packaging Commands (For Grok Build)
 
-### Deterministic Unit Tests (7 suites)
+### Deterministic Unit Tests (8 suites)
 ```bash
 set -o pipefail
 xcodebuild \
@@ -81,6 +81,7 @@ xcodebuild \
   -only-testing:PureLiveMacTests/LiveSyncControllerTests \
   -only-testing:PureLiveMacTests/CategoryChipBarTests \
   -only-testing:PureLiveMacTests/ShortcutTests \
+  -only-testing:PureLiveMacTests/AudienceMetricTests \
   test
 ```
 

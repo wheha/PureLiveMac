@@ -13,6 +13,7 @@ final class BilibiliSite: LiveSite {
     private var accessId = ""
     private var accessIdUpdatedAt: Date?
     private var cachedPlayInfo: (roomId: String, qn: String, payload: [String: Any], fetchedAt: Date)?
+    private var resolvedRoomMeta: [String: (realRoomId: String, ruid: String)] = [:]
 
     private let mixinTable = [
         46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
@@ -159,6 +160,19 @@ final class BilibiliSite: LiveSite {
             case 2: status = .carousel
             default: status = .offline
             }
+            let realRoomIdRaw = JSONBox.string(roomInfo["room_id"])
+            let realRoomId = realRoomIdRaw.isEmpty ? room.roomId : realRoomIdRaw
+            let ruid = JSONBox.string(roomInfo["uid"])
+            cacheRoomMeta(requestedRoomId: room.roomId, realRoomId: realRoomId, ruid: ruid)
+
+            var watching = status == .live ? JSONBox.string(roomInfo["online"]) : ""
+            var metric: AudienceMetricKind = .popularity
+            if status == .live, Self.isDigits(realRoomId), Self.isDigits(ruid) {
+                if case .updated(let snapshot) = await fetchOnlineAudience(realRoomId: realRoomId, ruid: ruid) {
+                    watching = snapshot.text
+                    metric = snapshot.metric
+                }
+            }
             return LiveRoom(
                 platform: .bilibili,
                 roomId: room.roomId,
@@ -166,9 +180,10 @@ final class BilibiliSite: LiveSite {
                 nick: JSONBox.string(anchor["uname"]),
                 cover: JSONBox.string(roomInfo["cover"]),
                 avatar: JSONBox.string(anchor["face"]),
-                watching: status == .live ? JSONBox.string(roomInfo["online"]) : "",
+                watching: watching,
                 area: JSONBox.string(roomInfo["area_name"]),
-                status: status
+                status: status,
+                audienceMetric: metric
             )
         } catch {
             return try await roomInfoFallback(for: room)
@@ -205,16 +220,29 @@ final class BilibiliSite: LiveSite {
             room.cover,
         ].first { !$0.isEmpty } ?? ""
         let resolvedRoomId = JSONBox.string(data["room_id"])
+        let realRoomId = resolvedRoomId.isEmpty ? room.roomId : resolvedRoomId
+        let ruid = JSONBox.string(data["uid"])
+        cacheRoomMeta(requestedRoomId: room.roomId, realRoomId: realRoomId, ruid: ruid)
+
+        var watching = status == .live ? JSONBox.string(data["online"]) : ""
+        var metric: AudienceMetricKind = .popularity
+        if status == .live, Self.isDigits(realRoomId), Self.isDigits(ruid) {
+            if case .updated(let snapshot) = await fetchOnlineAudience(realRoomId: realRoomId, ruid: ruid) {
+                watching = snapshot.text
+                metric = snapshot.metric
+            }
+        }
         return LiveRoom(
             platform: .bilibili,
-            roomId: resolvedRoomId.isEmpty ? room.roomId : resolvedRoomId,
+            roomId: realRoomId,
             title: JSONBox.string(data["title"]),
             nick: room.nick,
             cover: cover,
             avatar: room.avatar,
-            watching: status == .live ? JSONBox.string(data["online"]) : "",
+            watching: watching,
             area: JSONBox.string(data["area_name"]),
-            status: status
+            status: status,
+            audienceMetric: metric
         )
     }
 
@@ -281,6 +309,13 @@ final class BilibiliSite: LiveSite {
         )
     }
 
+    func refreshAudience(for room: LiveRoom) async -> AudienceRefreshResult {
+        guard let cached = withStateLock({ resolvedRoomMeta[room.roomId] }) else {
+            return .transientFailure
+        }
+        return await fetchOnlineAudience(realRoomId: cached.realRoomId, ruid: cached.ruid)
+    }
+
     func resetSession() {
         withStateLock {
             buvid3 = ""
@@ -291,7 +326,172 @@ final class BilibiliSite: LiveSite {
             accessId = ""
             accessIdUpdatedAt = nil
             cachedPlayInfo = nil
+            resolvedRoomMeta.removeAll()
         }
+    }
+
+    private func cacheRoomMeta(requestedRoomId: String, realRoomId: String, ruid: String) {
+        guard Self.isDigits(realRoomId), Self.isDigits(ruid) else { return }
+        withStateLock {
+            resolvedRoomMeta[realRoomId] = (realRoomId, ruid)
+            if !requestedRoomId.isEmpty {
+                resolvedRoomMeta[requestedRoomId] = (realRoomId, ruid)
+            }
+        }
+    }
+
+    private func lightweightRankHeaders() -> [String: String] {
+        var result = [
+            "User-Agent": userAgent,
+            "Referer": "https://live.bilibili.com/",
+            "Origin": "https://live.bilibili.com",
+        ]
+        let cookie = AccountStore.shared.cookie(for: .bilibili).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cookie.isEmpty {
+            result["Cookie"] = cookie
+        }
+        return result
+    }
+
+    private func fetchOnlineAudience(realRoomId: String, ruid: String) async -> AudienceRefreshResult {
+        guard Self.isDigits(realRoomId), Self.isDigits(ruid) else {
+            return .transientFailure
+        }
+        let rankHeaders = lightweightRankHeaders()
+        do {
+            let json = try await HTTPClient.getJSON(
+                "https://api.live.bilibili.com/xlive/general-interface/v1/rank/getOnlineGoldRank",
+                query: [
+                    "roomId": realRoomId,
+                    "ruid": ruid,
+                    "page": "1",
+                    "pageSize": "1",
+                ],
+                headers: rankHeaders,
+                timeout: 4.5
+            )
+            let primary = Self.parseOnlineGoldRankResponse(json)
+            switch primary {
+            case .rateLimited:
+                return .rateLimited
+            case .updated(let snapshot):
+                if snapshot.text != "0" {
+                    return .updated(snapshot)
+                }
+                if let fallback = try? await HTTPClient.getJSON(
+                    "https://api.live.bilibili.com/xlive/general-interface/v1/rank/queryContributionRank",
+                    query: [
+                        "room_id": realRoomId,
+                        "ruid": ruid,
+                        "page": "1",
+                        "page_size": "1",
+                        "type": "online_rank",
+                        "switch": "contribution_rank",
+                        "platform": "web",
+                        "web_location": "444.8",
+                    ],
+                    headers: rankHeaders,
+                    timeout: 4.5
+                ), case .updated(let alt) = Self.parseContributionRankResponse(fallback),
+                   !WatchingFormat.text(alt.text).isEmpty {
+                    return .updated(alt)
+                }
+                return .updated(snapshot)
+            case .transientFailure:
+                break
+            }
+        } catch {
+            if Self.isRateLimitError(error) {
+                return .rateLimited
+            }
+        }
+
+        do {
+            let json = try await HTTPClient.getJSON(
+                "https://api.live.bilibili.com/xlive/general-interface/v1/rank/queryContributionRank",
+                query: [
+                    "room_id": realRoomId,
+                    "ruid": ruid,
+                    "page": "1",
+                    "page_size": "1",
+                    "type": "online_rank",
+                    "switch": "contribution_rank",
+                    "platform": "web",
+                    "web_location": "444.8",
+                ],
+                headers: rankHeaders,
+                timeout: 4.5
+            )
+            return Self.parseContributionRankResponse(json)
+        } catch {
+            return Self.isRateLimitError(error) ? .rateLimited : .transientFailure
+        }
+    }
+
+    static func strictNonNegativeInt(_ value: Any?) -> Int? {
+        guard let value, !(value is NSNull) else { return nil }
+        if value is Bool { return nil }
+        if let intValue = value as? Int {
+            return intValue >= 0 ? intValue : nil
+        }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+            let doubleValue = number.doubleValue
+            guard doubleValue.isFinite, doubleValue >= 0, doubleValue == floor(doubleValue),
+                  doubleValue < Double(Int.max) else {
+                return nil
+            }
+            return Int(doubleValue)
+        }
+        if let raw = value as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isDigits(trimmed), let intValue = Int(trimmed), intValue >= 0 else {
+                return nil
+            }
+            return intValue
+        }
+        return nil
+    }
+
+    static func isRateLimitCode(_ code: Int) -> Bool {
+        code == -352 || code == -412 || code == 412 || code == 429
+    }
+
+    static func isRateLimitError(_ error: Error) -> Bool {
+        let message = error.localizedDescription
+        return message.contains("HTTP 412") || message.contains("HTTP 429")
+    }
+
+    static func parseOnlineGoldRankResponse(_ json: Any) -> AudienceRefreshResult {
+        let root = JSONBox.dict(json)
+        let code = JSONBox.int(root["code"]) ?? -1
+        if isRateLimitCode(code) { return .rateLimited }
+        guard code == 0 else { return .transientFailure }
+        let data = JSONBox.dict(root["data"])
+        guard let count = strictNonNegativeInt(data["onlineNum"]) else {
+            return .transientFailure
+        }
+        return .updated(AudienceSnapshot(text: String(count), metric: .online))
+    }
+
+    static func parseContributionRankResponse(_ json: Any) -> AudienceRefreshResult {
+        let root = JSONBox.dict(json)
+        let code = JSONBox.int(root["code"]) ?? -1
+        if isRateLimitCode(code) { return .rateLimited }
+        guard code == 0 else { return .transientFailure }
+        let data = JSONBox.dict(root["data"])
+        if let count = strictNonNegativeInt(data["count"]) {
+            return .updated(AudienceSnapshot(text: String(count), metric: .online))
+        }
+        let countText = JSONBox.string(data["count_text"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !WatchingFormat.text(countText).isEmpty {
+            return .updated(AudienceSnapshot(text: countText, metric: .online))
+        }
+        return .transientFailure
+    }
+
+    private static func isDigits(_ text: String) -> Bool {
+        !text.isEmpty && text.allSatisfy { $0.isASCII && $0.isNumber }
     }
 
     func resolve(room: LiveRoom, quality: LiveQuality) async throws -> PlayResolution {

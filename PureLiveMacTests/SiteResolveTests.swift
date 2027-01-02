@@ -120,4 +120,23 @@ final class SiteResolveTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(liveCount, 4, "斗鱼推荐前 5 个房间中至少应有 4 个正在开播，实际为 \(liveCount)/\(sample.count)")
     }
+
+    func testDouyinRecommendUsesConcurrentViewersNotCumulativeViews() async throws {
+        let site = DouyinSite()
+        let rooms = try await site.recommend(page: 1)
+        XCTAssertFalse(rooms.isEmpty, "抖音推荐列表不应为空")
+        XCTAssertTrue(rooms.allSatisfy { $0.audienceMetric == .online })
+        XCTAssertTrue(rooms.allSatisfy { !$0.watching.contains("看过") }, "抖音观看人数不应包含累计『看过』文案")
+    }
+
+    func testBilibiliDetailResolvesOnlineRoomAudience() async throws {
+        let site = BilibiliSite()
+        let rooms = try await site.recommend(page: 1)
+        let room = try XCTUnwrap(rooms.first)
+        XCTAssertEqual(room.audienceMetric, .popularity)
+        let detail = try await site.detail(for: room)
+        guard detail.isLive else { throw XCTSkip("B 站推荐房间当前未开播") }
+        XCTAssertEqual(detail.audienceMetric, .online, "B 站开播详情应升级为真实『房间观众』在线人数")
+        XCTAssertFalse(detail.watching.isEmpty)
+    }
 }

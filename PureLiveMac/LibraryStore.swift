@@ -153,6 +153,9 @@ final class LibraryStore: ObservableObject {
             var copy = room
             copy.title = JSONBox.decodeHTML(room.title)
             copy.nick = JSONBox.decodeHTML(room.nick)
+            if copy.watching.contains("看过") {
+                copy.watching = ""
+            }
             return copy
         }
     }

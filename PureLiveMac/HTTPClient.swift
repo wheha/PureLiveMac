@@ -10,8 +10,8 @@ enum HTTPClient {
         return URLSession(configuration: config)
     }()
 
-    static func getJSON(_ url: String, query: [String: String] = [:], headers: [String: String] = [:]) async throws -> Any {
-        let data = try await getData(url, query: query, headers: headers)
+    static func getJSON(_ url: String, query: [String: String] = [:], headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> Any {
+        let data = try await getData(url, query: query, headers: headers, timeout: timeout)
         return try JSONSerialization.jsonObject(with: data)
     }
 
@@ -23,17 +23,20 @@ enum HTTPClient {
         return text
     }
 
-    static func getData(_ url: String, query: [String: String] = [:], headers: [String: String] = [:]) async throws -> Data {
-        let (data, _) = try await getResponse(url, query: query, headers: headers)
+    static func getData(_ url: String, query: [String: String] = [:], headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> Data {
+        let (data, _) = try await getResponse(url, query: query, headers: headers, timeout: timeout)
         return data
     }
 
-    static func getResponse(_ url: String, query: [String: String] = [:], headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+    static func getResponse(_ url: String, query: [String: String] = [:], headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         var components = URLComponents(string: url)!
         if !query.isEmpty {
             components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
         var request = URLRequest(url: components.url!)
+        if let timeout {
+            request.timeoutInterval = timeout
+        }
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         let (data, response) = try await session.data(for: request)
         let body = Gzip.maybeDecompress(data)

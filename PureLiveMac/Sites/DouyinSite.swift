@@ -196,6 +196,8 @@ final class DouyinSite: LiveSite {
 
         let statusCode = JSONBox.int(roomData["status"])
         let live = (statusCode == nil || statusCode == 2) && !qualities.isEmpty
+        let onlineText = Self.extractOnlineViewers(from: roomData)
+        let resolvedOnline = onlineText.isEmpty ? Self.extractOnlineViewers(from: roomInfo) : onlineText
         let room = LiveRoom(
             platform: .douyin,
             roomId: firstText([roomInfo["web_rid"], owner["web_rid"], roomId]),
@@ -203,9 +205,10 @@ final class DouyinSite: LiveSite {
             nick: firstText([owner["nickname"]]),
             cover: firstImage(roomData["cover"]),
             avatar: firstImage(owner["avatar_thumb"]),
-            watching: live ? firstText([roomData["user_count_str"], roomData["user_count"]]) : "",
+            watching: live ? resolvedOnline : "",
             area: "",
-            status: live ? .live : .offline
+            status: live ? .live : .offline,
+            audienceMetric: .online
         )
         var urls: [String: [String]] = [:]
         for quality in qualities {
@@ -369,11 +372,11 @@ final class DouyinSite: LiveSite {
             }
             let before = String(text[previousEnd..<matchRange.lowerBound])
             let after = String(text[matchRange.upperBound..<nextStart])
-            let statusMatch = lastCapture(before, pattern: #""status":(\d+)"#) ?? firstCapture(after, pattern: #""status":(\d+)"#)
+            let statusMatch = Self.lastCapture(before, pattern: #""status":(\d+)"#) ?? firstCapture(after, pattern: #""status":(\d+)"#)
             if statusMatch == "4" { continue }
-            let title = lastCapture(before, pattern: #""title":"([^"]+)""#) ?? roomId
-            let nick = lastCapture(before, pattern: #""nickname":"([^"]+)""#) ?? ""
-            let watching = lastCapture(before, pattern: #""user_count_str":"([^"]+)""#) ?? ""
+            let title = Self.lastCapture(before, pattern: #""title":"([^"]+)""#) ?? roomId
+            let nick = Self.lastCapture(before, pattern: #""nickname":"([^"]+)""#) ?? ""
+            let watching = Self.extractOnlineViewers(fromHTMLSegment: before)
             let cover = firstCapture(after, pattern: #""cover":"(https?[^"]+)""#)
                 ?? firstCapture(before, pattern: #""url_list":\["(https?[^"]+)""#)
                 ?? ""
@@ -388,7 +391,8 @@ final class DouyinSite: LiveSite {
                     avatar: avatar.replacingOccurrences(of: "\\u0026", with: "&"),
                     watching: watching,
                     area: area,
-                    status: .live
+                    status: .live,
+                    audienceMetric: .online
                 )
             )
         }
@@ -412,9 +416,10 @@ final class DouyinSite: LiveSite {
             nick: firstText([owner["nickname"], envelope["nickname"]]),
             cover: firstImage(room["cover"]),
             avatar: firstImage(owner["avatar_thumb"]),
-            watching: firstText([JSONBox.dict(room["room_view_stats"])["display_long"], room["user_count_str"], room["user_count"]]),
+            watching: Self.extractOnlineViewers(from: room),
             area: firstText([envelope["tag_name"], room["game_tag"]]),
-            status: .live
+            status: .live,
+            audienceMetric: .online
         )
     }
 
@@ -620,7 +625,61 @@ final class DouyinSite: LiveSite {
         return String(text[swiftRange])
     }
 
-    private func lastCapture(_ text: String, pattern: String) -> String? {
+    static func extractOnlineViewers(from room: [String: Any]) -> String {
+        let concurrentKeys = ["user_count", "user_count_str", "online_user_count", "online_user_for_anchor"]
+        for key in concurrentKeys {
+            if let text = positiveAudienceCandidate(room[key]) { return text }
+        }
+        let viewStats = JSONBox.dict(room["room_view_stats"])
+        for key in concurrentKeys {
+            if let text = positiveAudienceCandidate(viewStats[key]) { return text }
+        }
+        let roomStats = JSONBox.dict(room["stats"])
+        for key in concurrentKeys {
+            if let text = positiveAudienceCandidate(roomStats[key]) { return text }
+        }
+        return ""
+    }
+
+    static func extractOnlineViewers(fromHTMLSegment segment: String) -> String {
+        let patterns = [
+            #""user_count":(\d+)"#,
+            #""user_count_str":"([^"]+)""#,
+            #""online_user_count":(\d+)"#,
+            #""online_user_for_anchor":(\d+)"#,
+        ]
+        for pattern in patterns {
+            if let raw = lastCapture(segment, pattern: pattern),
+               let text = positiveAudienceCandidate(raw) {
+                return text
+            }
+        }
+        return ""
+    }
+
+    private static func positiveAudienceCandidate(_ value: Any?) -> String? {
+        guard let value, !(value is NSNull) else { return nil }
+        if value is Bool { return nil }
+        let text: String
+        if let intValue = value as? Int {
+            guard intValue > 0 else { return nil }
+            text = String(intValue)
+        } else if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+            let doubleValue = number.doubleValue
+            guard doubleValue.isFinite, doubleValue > 0, doubleValue < Double(Int64.max) else { return nil }
+            text = doubleValue == floor(doubleValue) ? String(Int64(doubleValue)) : number.stringValue
+        } else if let rawString = value as? String {
+            text = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            return nil
+        }
+        guard !text.isEmpty, text != "null", text != "nil", !text.contains("看过") else { return nil }
+        guard !WatchingFormat.text(text).isEmpty else { return nil }
+        return text
+    }
+
+    private static func lastCapture(_ text: String, pattern: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         let matches = regex.matches(in: text, range: range)

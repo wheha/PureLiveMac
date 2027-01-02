@@ -168,6 +168,24 @@ struct PlayerPage: View {
         )
     }
 
+    private struct AudienceRefreshKey: Equatable {
+        var isActive: Bool
+        var roomID: String
+        var platform: LivePlatform
+        var isLive: Bool
+        var hasPlayback: Bool
+    }
+
+    private var audienceRefreshKey: AudienceRefreshKey {
+        AudienceRefreshKey(
+            isActive: isActive,
+            roomID: activeRoom.id,
+            platform: activeRoom.platform,
+            isLive: activeRoom.isLive,
+            hasPlayback: lastResolution != nil && !loading && errorText == nil && session.errorText == nil
+        )
+    }
+
     var body: some View {
         playerObservedStage
             .task(id: isActive) {
@@ -191,6 +209,40 @@ struct PlayerPage: View {
                         sleepPlayback()
                     } else {
                         syncMediaRemote()
+                    }
+                }
+            }
+            .task(id: audienceRefreshKey) {
+                guard audienceRefreshKey.isActive,
+                      audienceRefreshKey.isLive,
+                      audienceRefreshKey.hasPlayback,
+                      audienceRefreshKey.platform == .bilibili else {
+                    return
+                }
+                let targetRoom = activeRoom
+                let targetID = targetRoom.id
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(nanoseconds: 45_000_000_000)
+                    } catch {
+                        break
+                    }
+                    guard !Task.isCancelled else { break }
+                    let result = await SiteRegistry.bilibili.refreshAudience(for: targetRoom)
+                    guard !Task.isCancelled else { break }
+                    switch result {
+                    case .updated(let snapshot):
+                        var updated = detail ?? room
+                        guard updated.id == targetID else { return }
+                        if updated.watching != snapshot.text || updated.audienceMetric != snapshot.metric {
+                            updated.watching = snapshot.text
+                            updated.audienceMetric = snapshot.metric
+                            detail = updated
+                        }
+                    case .rateLimited:
+                        return
+                    case .transientFailure:
+                        continue
                     }
                 }
             }
@@ -421,9 +473,19 @@ struct PlayerPage: View {
                     if !watchingText.isEmpty {
                         Text("·")
                             .foregroundStyle(.white.opacity(0.45))
-                        Text(watchingText)
-                            .font(.system(size: 11.5).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.72))
+                        HStack(spacing: 3.5) {
+                            Image(systemName: activeRoom.audienceMetric.symbolName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(
+                                    activeRoom.audienceMetric == .popularity
+                                        ? Color(red: 1.0, green: 0.76, blue: 0.42).opacity(0.95)
+                                        : Color.white.opacity(0.84)
+                                )
+                            Text(watchingText)
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.78))
+                        }
+                        .help(watchingTooltip)
                     }
                 }
             }
@@ -705,8 +767,11 @@ struct PlayerPage: View {
     }
 
     private var watchingText: String {
-        let formatted = WatchingFormat.text(activeRoom.watching)
-        return formatted.isEmpty ? "" : "\(formatted) 观看"
+        WatchingFormat.playerLabel(raw: activeRoom.watching, metric: activeRoom.audienceMetric)
+    }
+
+    private var watchingTooltip: String {
+        WatchingFormat.tooltip(raw: activeRoom.watching, metric: activeRoom.audienceMetric)
     }
 
     // MARK: - Actions
